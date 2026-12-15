@@ -30,6 +30,7 @@ jobs:
 
       - name: AI Eval Smoke Check (Fake Provider)
         run: |
+          mvn -B -DskipTests install -pl durableflow-ai-eval -am
           mvn -B -pl durableflow-ai-eval org.codehaus.mojo:exec-maven-plugin:3.5.0:java -Dexec.mainClass=io.durableflow.aieval.AiEvalCli -Dexec.args="generate --provider fake --runs 1 --out /tmp/ai-eval-smoke"
           mvn -B -pl durableflow-ai-eval org.codehaus.mojo:exec-maven-plugin:3.5.0:java -Dexec.mainClass=io.durableflow.aieval.AiEvalCli -Dexec.args="report --in /tmp/ai-eval-smoke --out /tmp/ai-evaluation.md"
 

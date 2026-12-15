@@ -62,6 +62,7 @@ Environment overrides:
 
 ### 4. Run the Demo Workers
 ```bash
+mvn -B -DskipTests install -pl durableflow-demo -am
 mvn -pl durableflow-demo exec:java -Dexec.mainClass=io.durableflow.demo.OrderFulfilmentWorkerMain
 ```
 

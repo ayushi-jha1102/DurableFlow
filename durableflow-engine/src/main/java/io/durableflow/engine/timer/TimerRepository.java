@@ -24,12 +24,19 @@ public class TimerRepository {
 
     @Transactional
     public UUID schedule(UUID executionId, String activityId, Instant fireAt) {
+        return schedule("default", executionId, activityId, fireAt);
+    }
+
+    @Transactional
+    public UUID schedule(String namespace, UUID executionId, String activityId, Instant fireAt) {
         UUID timerId = UUID.randomUUID();
+        String ns = (namespace == null || namespace.isBlank()) ? "default" : namespace.trim();
         jdbcClient.sql("""
-                        INSERT INTO durable_timers (timer_id, execution_id, activity_id, fire_at, status)
-                        VALUES (:timerId, :executionId, :activityId, :fireAt, 'PENDING')
+                        INSERT INTO durable_timers (timer_id, namespace, execution_id, activity_id, fire_at, status)
+                        VALUES (:timerId, :namespace, :executionId, :activityId, :fireAt, 'PENDING')
                         """)
                 .param("timerId", timerId)
+                .param("namespace", ns)
                 .param("executionId", executionId)
                 .param("activityId", activityId)
                 .param("fireAt", Timestamp.from(fireAt))

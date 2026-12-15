@@ -27,13 +27,20 @@ public class SignalRepository {
 
     @Transactional
     public UUID record(UUID executionId, String signalName, JsonNode payload) {
+        return record("default", executionId, signalName, payload);
+    }
+
+    @Transactional
+    public UUID record(String namespace, UUID executionId, String signalName, JsonNode payload) {
         UUID signalId = UUID.randomUUID();
+        String ns = (namespace == null || namespace.isBlank()) ? "default" : namespace.trim();
         String json = toJson(payload != null ? payload : NullNode.getInstance());
         jdbcClient.sql("""
-                        INSERT INTO workflow_signals (signal_id, execution_id, signal_name, payload)
-                        VALUES (:signalId, :executionId, :signalName, CAST(:payload AS jsonb))
+                        INSERT INTO workflow_signals (signal_id, namespace, execution_id, signal_name, payload)
+                        VALUES (:signalId, :namespace, :executionId, :signalName, CAST(:payload AS jsonb))
                         """)
                 .param("signalId", signalId)
+                .param("namespace", ns)
                 .param("executionId", executionId)
                 .param("signalName", signalName)
                 .param("payload", json)

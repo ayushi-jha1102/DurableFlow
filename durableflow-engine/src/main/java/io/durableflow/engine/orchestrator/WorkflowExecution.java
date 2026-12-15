@@ -11,6 +11,7 @@ import java.util.UUID;
  */
 public record WorkflowExecution(
         UUID id,
+        String namespace,
         String definitionName,
         int definitionVersion,
         ExecutionStatus status,
@@ -31,6 +32,22 @@ public record WorkflowExecution(
             Instant createdAt,
             Instant updatedAt
     ) {
-        this(id, definitionName, definitionVersion, status, input, result, createdAt, updatedAt, null, null);
+        this(id, "default", definitionName, definitionVersion, status, input, result, createdAt, updatedAt, null, null);
+    }
+
+    public WorkflowExecution(
+            UUID id,
+            String definitionName,
+            int definitionVersion,
+            ExecutionStatus status,
+            JsonNode input,
+            JsonNode result,
+            Instant createdAt,
+            Instant updatedAt,
+            UUID parentExecutionId,
+            String parentActivityId
+    ) {
+        this(id, "default", definitionName, definitionVersion, status, input, result,
+                createdAt, updatedAt, parentExecutionId, parentActivityId);
     }
 }

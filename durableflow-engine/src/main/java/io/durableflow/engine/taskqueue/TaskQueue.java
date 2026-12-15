@@ -36,15 +36,15 @@ public class TaskQueue {
     }
 
     /**
-     * Enqueues a new {@code PENDING} task available immediately.
+     * Enqueues a new {@code PENDING} task available immediately in the {@code default} namespace.
      */
     @Transactional
     public UUID enqueue(UUID executionId, String activityId, String activityType, int attempt, JsonNode input) {
-        return enqueue(executionId, activityId, activityType, attempt, input, Instant.now());
+        return enqueue("default", executionId, activityId, activityType, attempt, input, Instant.now());
     }
 
     /**
-     * Enqueues a new {@code PENDING} task that becomes pollable at {@code availableAt}.
+     * Enqueues a new {@code PENDING} task that becomes pollable at {@code availableAt} in the {@code default} namespace.
      */
     @Transactional
     public UUID enqueue(
@@ -55,14 +55,38 @@ public class TaskQueue {
             JsonNode input,
             Instant availableAt
     ) {
+        return enqueue("default", executionId, activityId, activityType, attempt, input, availableAt);
+    }
+
+    /**
+     * Enqueues a new {@code PENDING} task in the given {@code namespace} that becomes pollable at {@code availableAt}.
+     */
+    @Transactional
+    public UUID enqueue(
+            String namespace,
+            UUID executionId,
+            String activityId,
+            String activityType,
+            int attempt,
+            JsonNode input,
+            Instant availableAt
+    ) {
         UUID taskId = UUID.randomUUID();
+        String ns = normalizeNamespace(namespace);
         String inputJson = serializeInput(input);
         Instant effectiveAvailableAt = availableAt != null ? availableAt : Instant.now();
         jdbcClient.sql("""
-                        INSERT INTO tasks (id, execution_id, activity_id, activity_type, attempt, status, input, available_at)
-                        VALUES (:id, :executionId, :activityId, :activityType, :attempt, 'PENDING', CAST(:input AS jsonb), :availableAt)
+                        INSERT INTO tasks (
+                            id, namespace, execution_id, activity_id, activity_type,
+                            attempt, status, input, available_at
+                        )
+                        VALUES (
+                            :id, :namespace, :executionId, :activityId, :activityType,
+                            :attempt, 'PENDING', CAST(:input AS jsonb), :availableAt
+                        )
                         """)
                 .param("id", taskId)
+                .param("namespace", ns)
                 .param("executionId", executionId)
                 .param("activityId", activityId)
                 .param("activityType", activityType)
@@ -74,38 +98,53 @@ public class TaskQueue {
     }
 
     /**
-     * Atomically claims one ready {@code PENDING} task matching {@code activityTypes}
-     * and grants a lease to {@code workerId}.
+     * Atomically claims one ready {@code PENDING} task in the {@code default} namespace.
      */
     @Transactional
     public Optional<QueuedTask> poll(List<String> activityTypes, String workerId) {
-        return poll(activityTypes, workerId, DEFAULT_LEASE_DURATION);
+        return poll("default", activityTypes, workerId, DEFAULT_LEASE_DURATION);
     }
 
     /**
-     * Atomically claims one ready {@code PENDING} task matching {@code activityTypes}
-     * with a custom lease duration.
+     * Atomically claims one ready {@code PENDING} task in the {@code default} namespace with a custom lease duration.
      */
     @Transactional
     public Optional<QueuedTask> poll(List<String> activityTypes, String workerId, Duration leaseDuration) {
+        return poll("default", activityTypes, workerId, leaseDuration);
+    }
+
+    /**
+     * Atomically claims one ready {@code PENDING} task matching {@code namespace} and {@code activityTypes}
+     * with a custom lease duration.
+     */
+    @Transactional
+    public Optional<QueuedTask> poll(
+            String namespace,
+            List<String> activityTypes,
+            String workerId,
+            Duration leaseDuration
+    ) {
         Objects.requireNonNull(workerId, "workerId must not be null");
         if (activityTypes == null || activityTypes.isEmpty()) {
             return Optional.empty();
         }
 
+        String ns = normalizeNamespace(namespace);
         Instant now = Instant.now();
         Optional<QueuedTask> candidate = jdbcClient.sql("""
-                        SELECT id, execution_id, activity_id, activity_type, attempt, status,
+                        SELECT id, namespace, execution_id, activity_id, activity_type, attempt, status,
                                input::text AS input_json, scheduled_at, started_at, worker_id,
                                lease_owner, lease_expires_at, heartbeat_at
                         FROM tasks
-                        WHERE status = 'PENDING'
+                        WHERE namespace = :namespace
+                          AND status = 'PENDING'
                           AND available_at <= :now
                           AND activity_type IN (:activityTypes)
                         ORDER BY available_at ASC, scheduled_at ASC
                         FOR UPDATE SKIP LOCKED
                         LIMIT 1
                         """)
+                .param("namespace", ns)
                 .param("now", Timestamp.from(now))
                 .param("activityTypes", activityTypes)
                 .query(this::mapRow)
@@ -135,6 +174,7 @@ public class TaskQueue {
 
         return Optional.of(new QueuedTask(
                 task.id(),
+                task.namespace(),
                 task.executionId(),
                 task.activityId(),
                 task.activityType(),
@@ -180,7 +220,7 @@ public class TaskQueue {
     public List<QueuedTask> claimExpiredTasks(int limit) {
         Timestamp now = Timestamp.from(Instant.now());
         List<QueuedTask> expired = jdbcClient.sql("""
-                        SELECT id, execution_id, activity_id, activity_type, attempt, status,
+                        SELECT id, namespace, execution_id, activity_id, activity_type, attempt, status,
                                input::text AS input_json, scheduled_at, started_at, worker_id,
                                lease_owner, lease_expires_at, heartbeat_at
                         FROM tasks
@@ -235,7 +275,7 @@ public class TaskQueue {
     @Transactional(readOnly = true)
     public Optional<QueuedTask> findById(UUID taskId) {
         return jdbcClient.sql("""
-                        SELECT id, execution_id, activity_id, activity_type, attempt, status,
+                        SELECT id, namespace, execution_id, activity_id, activity_type, attempt, status,
                                input::text AS input_json, scheduled_at, started_at, worker_id,
                                lease_owner, lease_expires_at, heartbeat_at
                         FROM tasks
@@ -248,6 +288,7 @@ public class TaskQueue {
 
     private QueuedTask mapRow(ResultSet rs, int rowNum) throws SQLException {
         UUID id = rs.getObject("id", UUID.class);
+        String namespace = rs.getString("namespace");
         UUID executionId = rs.getObject("execution_id", UUID.class);
         String activityId = rs.getString("activity_id");
         String activityType = rs.getString("activity_type");
@@ -262,6 +303,7 @@ public class TaskQueue {
         Timestamp heartbeatTs = rs.getTimestamp("heartbeat_at");
         return new QueuedTask(
                 id,
+                namespace,
                 executionId,
                 activityId,
                 activityType,
@@ -275,6 +317,10 @@ public class TaskQueue {
                 leaseExpiresTs != null ? leaseExpiresTs.toInstant() : null,
                 heartbeatTs != null ? heartbeatTs.toInstant() : null
         );
+    }
+
+    private static String normalizeNamespace(String namespace) {
+        return (namespace == null || namespace.isBlank()) ? "default" : namespace.trim();
     }
 
     private String serializeInput(JsonNode input) {

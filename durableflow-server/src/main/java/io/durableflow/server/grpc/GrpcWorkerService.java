@@ -60,6 +60,7 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
 
     @Override
     public void pollTask(PollRequest request, StreamObserver<Task> responseObserver) {
+        String namespace = request.getNamespace().isBlank() ? "default" : request.getNamespace();
         String workerId = request.getWorkerId();
         List<String> activityTypes = request.getActivityTypesList();
         if (workerId.isBlank() || activityTypes.isEmpty()) {
@@ -72,7 +73,8 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
         long deadlineNanos = System.nanoTime() + pollTimeoutMs * 1_000_000L;
         try {
             while (!Context.current().isCancelled()) {
-                Optional<QueuedTask> claimed = taskQueue.poll(activityTypes, workerId);
+                Optional<QueuedTask> claimed = taskQueue.poll(
+                        namespace, activityTypes, workerId, TaskQueue.DEFAULT_LEASE_DURATION);
                 if (claimed.isPresent()) {
                     QueuedTask task = claimed.get();
                     orchestrationService.onActivityStarted(

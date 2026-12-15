@@ -190,6 +190,8 @@ public final class Decider {
                 case WorkflowStarted started -> state.workflowInput =
                         started.input() != null ? started.input() : NullNode.getInstance();
                 case ActivityScheduled scheduled -> {
+                    state.status = ExecutionStatus.RUNNING;
+                    state.failureReason = null;
                     state.statuses.put(scheduled.activityId(), ActivityStatus.SCHEDULED);
                     state.attempts.put(scheduled.activityId(), scheduled.attempt());
                 }

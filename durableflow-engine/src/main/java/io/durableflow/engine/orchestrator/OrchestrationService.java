@@ -7,6 +7,10 @@ import com.fasterxml.jackson.databind.node.NullNode;
 import io.durableflow.engine.decider.Command;
 import io.durableflow.engine.decider.Decider;
 import io.durableflow.engine.decider.ExecutionStatus;
+import io.durableflow.engine.decider.ReplayResult;
+import io.durableflow.engine.decider.ReplayVerifier;
+import io.durableflow.engine.dlq.DeadLetterRepository;
+import io.durableflow.engine.dlq.DeadLetterTask;
 import io.durableflow.engine.eventstore.ConcurrencyConflictException;
 import io.durableflow.engine.eventstore.EventStore;
 import io.durableflow.engine.signal.SignalRepository;
@@ -72,6 +76,7 @@ public class OrchestrationService {
     private final TaskQueue taskQueue;
     private final TimerRepository timerRepository;
     private final SignalRepository signalRepository;
+    private final DeadLetterRepository deadLetterRepository;
     private final JdbcClient jdbcClient;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
@@ -81,6 +86,9 @@ public class OrchestrationService {
     private final Counter executionsFailedCounter;
     private final Counter tasksReclaimedCounter;
     private final Counter timersFiredCounter;
+    private final Counter dlqEnqueuedCounter;
+    private final Counter dlqReplayedCounter;
+    private final Counter replayVerifiedCounter;
 
     public OrchestrationService(
             WorkflowDefinitionRepository definitionRepository,
@@ -88,6 +96,7 @@ public class OrchestrationService {
             TaskQueue taskQueue,
             TimerRepository timerRepository,
             SignalRepository signalRepository,
+            DeadLetterRepository deadLetterRepository,
             JdbcClient jdbcClient,
             ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager,
@@ -98,6 +107,7 @@ public class OrchestrationService {
         this.taskQueue = Objects.requireNonNull(taskQueue);
         this.timerRepository = Objects.requireNonNull(timerRepository);
         this.signalRepository = Objects.requireNonNull(signalRepository);
+        this.deadLetterRepository = Objects.requireNonNull(deadLetterRepository);
         this.jdbcClient = Objects.requireNonNull(jdbcClient);
         this.objectMapper = Objects.requireNonNull(objectMapper);
         this.transactionTemplate = new TransactionTemplate(Objects.requireNonNull(transactionManager));
@@ -108,17 +118,27 @@ public class OrchestrationService {
         this.executionsFailedCounter = meterRegistry.counter("durableflow.executions.failed");
         this.tasksReclaimedCounter = meterRegistry.counter("durableflow.tasks.reclaimed");
         this.timersFiredCounter = meterRegistry.counter("durableflow.timers.fired");
+        this.dlqEnqueuedCounter = meterRegistry.counter("durableflow.dlq.enqueued");
+        this.dlqReplayedCounter = meterRegistry.counter("durableflow.dlq.replayed");
+        this.replayVerifiedCounter = meterRegistry.counter("durableflow.replay.verified");
     }
 
     /**
-     * Starts a new execution of the latest version of {@code definitionName}.
+     * Starts a new execution of the latest version of {@code definitionName} in the {@code default} namespace.
      */
     public WorkflowExecution startExecution(String definitionName, JsonNode input) {
-        return startExecution(definitionName, null, input, null, null);
+        return startExecution("default", definitionName, null, input, null, null);
     }
 
     /**
-     * Starts a new execution (root or child workflow).
+     * Starts a new execution of the latest version of {@code definitionName} in {@code namespace}.
+     */
+    public WorkflowExecution startExecution(String namespace, String definitionName, JsonNode input) {
+        return startExecution(namespace, definitionName, null, input, null, null);
+    }
+
+    /**
+     * Starts a new execution (root or child workflow) in the {@code default} namespace.
      */
     public WorkflowExecution startExecution(
             String definitionName,
@@ -127,7 +147,22 @@ public class OrchestrationService {
             UUID parentExecutionId,
             String parentActivityId
     ) {
+        return startExecution("default", definitionName, version, input, parentExecutionId, parentActivityId);
+    }
+
+    /**
+     * Starts a new execution (root or child workflow) in the specified {@code namespace}.
+     */
+    public WorkflowExecution startExecution(
+            String namespace,
+            String definitionName,
+            Integer version,
+            JsonNode input,
+            UUID parentExecutionId,
+            String parentActivityId
+    ) {
         Objects.requireNonNull(definitionName, "definitionName must not be null");
+        String ns = normalizeNamespace(namespace);
         JsonNode normalizedInput = input != null ? input : NullNode.getInstance();
 
         return transactionTemplate.execute(status -> {
@@ -139,13 +174,14 @@ public class OrchestrationService {
             UUID executionId = UUID.randomUUID();
             jdbcClient.sql("""
                             INSERT INTO executions (
-                                id, definition_name, definition_version, status, input,
+                                id, namespace, definition_name, definition_version, status, input,
                                 parent_execution_id, parent_activity_id
                             )
-                            VALUES (:id, :defName, :defVersion, 'RUNNING', CAST(:input AS jsonb),
+                            VALUES (:id, :namespace, :defName, :defVersion, 'RUNNING', CAST(:input AS jsonb),
                                     :parentExecutionId, :parentActivityId)
                             """)
                     .param("id", executionId)
+                    .param("namespace", ns)
                     .param("defName", definition.name())
                     .param("defVersion", definition.version())
                     .param("input", toJson(normalizedInput))
@@ -160,10 +196,11 @@ public class OrchestrationService {
 
             List<HistoryEvent> eventsToAppend = new ArrayList<>();
             eventsToAppend.add(started);
-            applyCommands(executionId, parentExecutionId, parentActivityId, commands, eventsToAppend);
+            applyCommands(ns, executionId, parentExecutionId, parentActivityId, commands, eventsToAppend);
 
             eventStore.append(executionId, 0L, eventsToAppend);
-            log.info("Started execution {} for workflow {} v{}", executionId, definition.name(), definition.version());
+            log.info("Started execution {} (ns={}) for workflow {} v{}",
+                    executionId, ns, definition.name(), definition.version());
 
             return getExecution(executionId)
                     .orElseThrow(() -> new IllegalStateException("Execution missing right after creation: " + executionId));
@@ -206,6 +243,21 @@ public class OrchestrationService {
 
         advanceExecution(task.executionId(), List.of(
                 new ActivityFailed(task.activityId(), task.attempt(), error, retryable)));
+
+        getExecution(task.executionId()).ifPresent(exec -> {
+            if (exec.status() == ExecutionStatus.FAILED) {
+                deadLetterRepository.record(
+                        exec.namespace(),
+                        task.id(),
+                        task.executionId(),
+                        task.activityId(),
+                        task.activityType(),
+                        task.attempt(),
+                        error,
+                        task.input());
+                dlqEnqueuedCounter.increment();
+            }
+        });
     }
 
     /**
@@ -219,6 +271,21 @@ public class OrchestrationService {
                 new ActivityTimedOut(task.activityId(), task.attempt(), "Task lease expired"),
                 new ActivityReclaimed(task.activityId(), task.attempt(), owner)
         ));
+
+        getExecution(task.executionId()).ifPresent(exec -> {
+            if (exec.status() == ExecutionStatus.FAILED) {
+                deadLetterRepository.record(
+                        exec.namespace(),
+                        task.id(),
+                        task.executionId(),
+                        task.activityId(),
+                        task.activityType(),
+                        task.attempt(),
+                        "Task lease expired (owner=" + owner + ")",
+                        task.input());
+                dlqEnqueuedCounter.increment();
+            }
+        });
     }
 
     /**
@@ -237,11 +304,10 @@ public class OrchestrationService {
         if (signalName == null || signalName.isBlank()) {
             throw new IllegalArgumentException("signalName must not be blank");
         }
-        if (getExecution(executionId).isEmpty()) {
-            throw new NotFoundException("Execution not found: " + executionId);
-        }
+        WorkflowExecution execution = getExecution(executionId)
+                .orElseThrow(() -> new NotFoundException("Execution not found: " + executionId));
         JsonNode normalizedPayload = payload != null ? payload : NullNode.getInstance();
-        signalRepository.record(executionId, signalName, normalizedPayload);
+        signalRepository.record(execution.namespace(), executionId, signalName, normalizedPayload);
         advanceExecution(executionId, List.of(new SignalReceived(signalName, normalizedPayload)));
     }
 
@@ -281,7 +347,7 @@ public class OrchestrationService {
 
     public Optional<WorkflowExecution> getExecution(UUID executionId) {
         return jdbcClient.sql("""
-                        SELECT id, definition_name, definition_version, status,
+                        SELECT id, namespace, definition_name, definition_version, status,
                                input::text AS input_json, result::text AS result_json,
                                created_at, updated_at, parent_execution_id, parent_activity_id
                         FROM executions
@@ -300,18 +366,31 @@ public class OrchestrationService {
     }
 
     public List<WorkflowExecution> listExecutions(ExecutionStatus status, String definitionName, int page, int pageSize) {
+        return listExecutions(null, status, definitionName, page, pageSize);
+    }
+
+    public List<WorkflowExecution> listExecutions(
+            String namespace,
+            ExecutionStatus status,
+            String definitionName,
+            int page,
+            int pageSize
+    ) {
         int safePage = Math.max(0, page);
         int safeSize = Math.min(Math.max(1, pageSize), 100);
         int offset = safePage * safeSize;
 
         StringBuilder sql = new StringBuilder("""
-                SELECT id, definition_name, definition_version, status,
+                SELECT id, namespace, definition_name, definition_version, status,
                        input::text AS input_json, result::text AS result_json,
                        created_at, updated_at, parent_execution_id, parent_activity_id
                 FROM executions
                 WHERE 1=1
                 """);
 
+        if (namespace != null && !namespace.isBlank()) {
+            sql.append(" AND namespace = :namespace");
+        }
         if (status != null) {
             sql.append(" AND status = :status");
         }
@@ -324,6 +403,9 @@ public class OrchestrationService {
                 .param("limit", safeSize)
                 .param("offset", offset);
 
+        if (namespace != null && !namespace.isBlank()) {
+            spec = spec.param("namespace", namespace.trim());
+        }
         if (status != null) {
             spec = spec.param("status", status.name());
         }
@@ -332,6 +414,69 @@ public class OrchestrationService {
         }
 
         return spec.query(this::mapExecution).list();
+    }
+
+    /**
+     * Performs a non-destructive deterministic replay check on {@code executionId}.
+     */
+    public ReplayResult verifyReplay(UUID executionId) {
+        WorkflowExecution execution = getExecution(executionId)
+                .orElseThrow(() -> new NotFoundException("Execution not found: " + executionId));
+        WorkflowDefinition definition = definitionRepository
+                .findByNameAndVersion(execution.definitionName(), execution.definitionVersion())
+                .orElseThrow(() -> new IllegalStateException(
+                        "Pinned definition not found: " + execution.definitionName() + " v" + execution.definitionVersion()));
+        List<StoredEvent> stored = eventStore.load(executionId);
+        replayVerifiedCounter.increment();
+        return ReplayVerifier.verify(executionId, definition, execution.status(), stored);
+    }
+
+    /**
+     * Lists dead-lettered tasks, optionally filtered by {@code namespace}.
+     */
+    public List<DeadLetterTask> listDeadLetterTasks(String namespace, int page, int pageSize) {
+        return deadLetterRepository.list(namespace, page, pageSize);
+    }
+
+    /**
+     * Replays a dead-lettered task by marking it replayed, restoring the execution to {@code RUNNING}
+     * if it was {@code FAILED}, appending {@link ActivityScheduled} for the next attempt, and re-enqueuing the task.
+     */
+    public DeadLetterTask replayDeadLetterTask(UUID dlqId) {
+        return transactionTemplate.execute(status -> {
+            DeadLetterTask dlq = deadLetterRepository.findById(dlqId)
+                    .orElseThrow(() -> new NotFoundException("Dead-letter task not found: " + dlqId));
+            if (dlq.replayedAt() != null) {
+                throw new IllegalArgumentException("Dead-letter task already replayed: " + dlqId);
+            }
+
+            deadLetterRepository.markReplayed(dlqId);
+
+            WorkflowExecution execution = getExecution(dlq.executionId())
+                    .orElseThrow(() -> new NotFoundException("Execution not found: " + dlq.executionId()));
+
+            int nextAttempt = dlq.attempt() + 1;
+            if (execution.status() == ExecutionStatus.FAILED) {
+                updateExecutionStatus(execution.id(), ExecutionStatus.RUNNING, null);
+            }
+
+            List<StoredEvent> stored = eventStore.load(execution.id());
+            long lastSeq = stored.isEmpty() ? 0L : stored.getLast().sequenceNumber();
+            eventStore.append(execution.id(), lastSeq, List.of(
+                    new ActivityScheduled(dlq.activityId(), dlq.activityType(), nextAttempt, dlq.payload())));
+
+            taskQueue.enqueue(
+                    dlq.namespace(),
+                    dlq.executionId(),
+                    dlq.activityId(),
+                    dlq.activityType(),
+                    nextAttempt,
+                    dlq.payload(),
+                    Instant.now());
+
+            dlqReplayedCounter.increment();
+            return deadLetterRepository.findById(dlqId).orElse(dlq);
+        });
     }
 
     private void advanceExecution(UUID executionId, List<HistoryEvent> triggerEvents) {
@@ -361,6 +506,7 @@ public class OrchestrationService {
 
             List<HistoryEvent> newEvents = new ArrayList<>(triggerEvents);
             applyCommands(
+                    execution.namespace(),
                     executionId,
                     execution.parentExecutionId(),
                     execution.parentActivityId(),
@@ -372,6 +518,7 @@ public class OrchestrationService {
     }
 
     private void applyCommands(
+            String namespace,
             UUID executionId,
             UUID parentExecutionId,
             String parentActivityId,
@@ -388,6 +535,7 @@ public class OrchestrationService {
                             schedule.input()));
                     Instant availableAt = Instant.now().plusMillis(Math.max(0L, schedule.delayMs()));
                     taskQueue.enqueue(
+                            namespace,
                             executionId,
                             schedule.activityId(),
                             schedule.activityType(),
@@ -397,13 +545,13 @@ public class OrchestrationService {
                 }
                 case Command.ScheduleTimer timerCmd -> {
                     Instant fireAt = Instant.now().plusSeconds(Math.max(0, timerCmd.delaySeconds()));
-                    UUID timerId = timerRepository.schedule(executionId, timerCmd.activityId(), fireAt);
+                    UUID timerId = timerRepository.schedule(namespace, executionId, timerCmd.activityId(), fireAt);
                     eventsOut.add(new TimerScheduled(timerCmd.activityId(), timerId, fireAt));
                 }
                 case Command.WaitForSignal waitCmd -> {
                     if (waitCmd.timeoutSeconds() != null && waitCmd.timeoutSeconds() > 0) {
                         Instant fireAt = Instant.now().plusSeconds(waitCmd.timeoutSeconds());
-                        UUID timerId = timerRepository.schedule(executionId, waitCmd.activityId(), fireAt);
+                        UUID timerId = timerRepository.schedule(namespace, executionId, waitCmd.activityId(), fireAt);
                         eventsOut.add(new TimerScheduled(waitCmd.activityId(), timerId, fireAt));
                     }
                 }
@@ -418,6 +566,7 @@ public class OrchestrationService {
                 }
                 case Command.StartChildWorkflow childCmd -> {
                     WorkflowExecution childExec = startExecution(
+                            namespace,
                             childCmd.definitionName(),
                             childCmd.version(),
                             childCmd.input(),
@@ -493,6 +642,7 @@ public class OrchestrationService {
 
     private WorkflowExecution mapExecution(ResultSet rs, int rowNum) throws SQLException {
         UUID id = rs.getObject("id", UUID.class);
+        String namespace = rs.getString("namespace");
         String defName = rs.getString("definition_name");
         int defVersion = rs.getInt("definition_version");
         ExecutionStatus status = ExecutionStatus.valueOf(rs.getString("status"));
@@ -504,6 +654,7 @@ public class OrchestrationService {
         String parentActivityId = rs.getString("parent_activity_id");
         return new WorkflowExecution(
                 id,
+                namespace,
                 defName,
                 defVersion,
                 status,
@@ -514,6 +665,10 @@ public class OrchestrationService {
                 parentExecutionId,
                 parentActivityId
         );
+    }
+
+    private static String normalizeNamespace(String namespace) {
+        return (namespace == null || namespace.isBlank()) ? "default" : namespace.trim();
     }
 
     private String toJson(JsonNode node) {

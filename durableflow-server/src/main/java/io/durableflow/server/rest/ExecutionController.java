@@ -2,6 +2,7 @@ package io.durableflow.server.rest;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.durableflow.engine.decider.ExecutionStatus;
+import io.durableflow.engine.decider.ReplayResult;
 import io.durableflow.engine.orchestrator.NotFoundException;
 import io.durableflow.engine.orchestrator.OrchestrationService;
 import io.durableflow.engine.orchestrator.WorkflowExecution;
@@ -38,9 +39,11 @@ public class ExecutionController {
         if (request == null || request.definition() == null || request.definition().isBlank()) {
             throw new IllegalArgumentException("Field 'definition' must not be blank");
         }
-        WorkflowExecution execution = orchestrationService.startExecution(request.definition(), request.input());
+        WorkflowExecution execution = orchestrationService.startExecution(
+                request.namespace(), request.definition(), request.input());
         StartExecutionResponse response = new StartExecutionResponse(
                 execution.id(),
+                execution.namespace(),
                 execution.definitionName(),
                 execution.definitionVersion(),
                 execution.status()
@@ -61,12 +64,18 @@ public class ExecutionController {
 
     @GetMapping
     public List<WorkflowExecution> list(
+            @RequestParam(required = false) String namespace,
             @RequestParam(required = false) ExecutionStatus status,
             @RequestParam(required = false) String definition,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        return orchestrationService.listExecutions(status, definition, page, size);
+        return orchestrationService.listExecutions(namespace, status, definition, page, size);
+    }
+
+    @PostMapping("/{executionId}/replay-check")
+    public ReplayResult replayCheck(@PathVariable UUID executionId) {
+        return orchestrationService.verifyReplay(executionId);
     }
 
     @PostMapping("/{executionId}/signals/{signalName}")

@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: durableflow-postgres
+    environment:
+      POSTGRES_DB: ${DURABLEFLOW_DB_NAME:-durableflow}
+      POSTGRES_USER: ${DURABLEFLOW_DB_USER:-durableflow}
+      POSTGRES_PASSWORD: ${DURABLEFLOW_DB_PASSWORD:-durableflow}
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U durableflow -d durableflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - durableflow_pgdata:/var/lib/postgresql/data
+
+volumes:
+  durableflow_pgdata:

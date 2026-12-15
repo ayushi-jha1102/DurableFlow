@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package durableflow.worker.v1;
+
+option java_multiple_files = true;
+option java_package = "io.durableflow.proto.worker.v1";
+option java_outer_classname = "WorkerProto";
+
+service WorkerService {
+  rpc PollTask(PollRequest) returns (Task);
+  rpc CompleteTask(CompleteTaskRequest) returns (CompleteTaskResponse);
+  rpc FailTask(FailTaskRequest) returns (FailTaskResponse);
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+}
+
+message PollRequest {
+  string namespace = 1;
+  string worker_id = 2;
+  repeated string activity_types = 3;
+}
+
+message Task {
+  string task_id = 1;
+  string execution_id = 2;
+  string activity_id = 3;
+  string activity_type = 4;
+  int32 attempt = 5;
+  string input = 6;
+}
+
+message CompleteTaskRequest {
+  string task_id = 1;
+  string result = 2;
+}
+
+message CompleteTaskResponse {}
+
+message FailTaskRequest {
+  string task_id = 1;
+  string error = 2;
+  bool retryable = 3;
+}
+
+message FailTaskResponse {}
+
+message HeartbeatRequest {
+  string task_id = 1;
+}
+
+message HeartbeatResponse {}

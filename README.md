@@ -1,161 +1,117 @@
 # DurableFlow
 
 [![CI](https://github.com/ayushi-jha1102/DurableFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/ayushi-jha1102/DurableFlow/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ayushi-jha1102/DurableFlow)](https://github.com/ayushi-jha1102/DurableFlow/releases)
+[![Java 21](https://img.shields.io/badge/Java-21-orange.svg)](https://openjdk.org/projects/jdk/21/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-DurableFlow is a distributed, event-sourced workflow orchestration engine written in Java 21. Workflows are modeled as directed acyclic graphs (DAGs) of activities whose execution state is reconstructed deterministically by replaying an append-only event history stored in PostgreSQL, while external workers poll for tasks over gRPC and execute activities reliably.
+A fault-tolerant, event-sourced distributed workflow orchestration engine built in Java 21, Spring Boot, gRPC, PostgreSQL, and React—featuring deterministic replay, fenced worker leases, durable timers, and schema-validated AI DAG generation.
 
 ## One-Command Local Demo
 
+Run the entire stack on a clean machine (PostgreSQL 16, Redis, DurableFlow Server, sample/chaos workers, and the React/TypeScript dashboard) with a single command:
+
 ```bash
+git clone [https://github.com/ayushi-jha1102/DurableFlow.git](https://github.com/ayushi-jha1102/DurableFlow.git)
+cd DurableFlow
 ./demo.sh
 ```
 
-Starts PostgreSQL 16, DurableFlow server (with offline `fake` AI mode when `DURABLEFLOW_AI_API_KEY` is unset), a chaos/demo worker, and the React/TypeScript dashboard on `http://localhost:3000`, then registers and triggers sample workflows automatically. See [docs/demo-script.md](docs/demo-script.md) for a 3-minute walkthrough.
+- **Offline AI Mode Included:** No API key is required to run the demo. When `DURABLEFLOW_AI_API_KEY` is unset, DurableFlow automatically uses its deterministic `fake` AI provider so natural-language DAG generation and failure analysis work out of the box.
+- **Local Demo Endpoints (when `./demo.sh` is running):**
+  - React Dashboard: `http://localhost:3000`
+  - REST API & SSE Stream: `http://localhost:8080/api/v1`
+  - Worker gRPC Endpoint: `localhost:9090`
+- **3-Minute Guided Walkthrough:** [`docs/demo-script.md`](docs/demo-script.md)
+
+
 
 ## System Architecture
 
-```mermaid
-flowchart LR
-    UI["React / TypeScript Dashboard (:3000)"] -->|"REST + JWT + SSE"| API["DurableFlow Server (:8080 / :8081)"]
-    API -->|"EventStore / TaskQueue / Timers / pg_notify"| PG[("PostgreSQL 16")]
-    API -->|"Optional LLM calls"| AI["durableflow-ai (Anthropic / OpenAI / Fake)"]
-    API -->|"OTLP Spans"| OTEL["OpenTelemetry Collector"]
-    W["Workers (durableflow-worker-sdk)"] <-->|"gRPC + API Key + W3C traceparent (:9090)"| API
-    W -->|"Idempotent Side Effects"| EXT["Downstream Services / EffectLedger"]
+```text
++-----------------------------------+          +----------------------------------------+
+| React + XYFlow Dashboard (:3000)  |          |         AI Eval CLI & SDKs             |
++-----------------+-----------------+          +-------------------+--------------------+
+                  | REST + JWT / SSE                               | REST / gRPC
+                  v                                                v
++---------------------------------------------------------------------------------------+
+|                       DurableFlow Server — Spring Boot (:8080)                        |
++-------------------+----------------------------------------------+--------------------+
+                    |                                              ^
+                    v                                              | LISTEN / NOTIFY
++---------------------------------------+         +----------------+--------------------+
+|  Deterministic Replay Engine          | <-----> |  PostgreSQL 16                      |
+|  (Sharded Event Loop + Leases)        |         |  (Events, Leases, Timers, Outbox)   |
++-------------------+-------------------+         +-------------------------------------+
+                    |
+                    +---------------------------> +-------------------------------------+
+                    |                             |  Redis (State Cache & Rate Limits)  |
+                    |                             +-------------------------------------+
+                    |
+                    +--- Redacted Context ------> +-------------------------------------+
+                    |                             |  LLM Provider (OpenAI/Anthropic/Fake)|
+                    |                             +-------------------------------------+
+                    |
+                    v gRPC + W3C traceparent (:9090)
++---------------------------------------------------------------------------------------+
+|                        External Workers (Java Worker SDK)                             |
++---------------------------------------------------------------------------------------+
 ```
 
-## Architecture Overview
+## How It Works
 
-| Module | Package Root | Responsibility |
-| --- | --- | --- |
-| `durableflow-model` | `io.durableflow.model` | Pure Java workflow definition model, fluent builder, DAG validator (`DefinitionValidator`), sealed `HistoryEvent` hierarchy, and `EventSerializer`. |
-| `durableflow-proto` | `io.durableflow.proto` | `worker.proto` contract and generated gRPC/Protobuf stubs for `WorkerService`. |
-| `durableflow-engine` | `io.durableflow.engine` | Flyway PostgreSQL schema (`V1__initial_schema.sql`), optimistic-concurrency `EventStore`, pure deterministic `Decider`, `SELECT ... FOR UPDATE SKIP LOCKED` `TaskQueue`, and `OrchestrationService`. |
-| `durableflow-server` | `io.durableflow.server` | Spring Boot 3.3 application exposing the REST API (port `8080`) and embedded gRPC `WorkerService` (port `9090`). |
-| `durableflow-worker-sdk` | `io.durableflow.worker` | Java worker library with `@Activity` / functional `ActivityRegistry`, `ActivityContext` (including `idempotencyKey`), and `WorkerRunner` with graceful shutdown. |
-| `durableflow-demo` | `io.durableflow.demo` | Order-fulfilment and approval-fulfilment demos, idempotent `FakePaymentService`, worker main class, and Testcontainers E2E tests. |
-| `durableflow-chaos` | `io.durableflow.chaos` | Seeded chaos testing CLI, `EffectLedger`, fault injectors, 6-invariant verifier, and markdown/JSON report generator. |
-| `durableflow-ai` | `io.durableflow.ai` | Optional AI workflow generation (`generate-workflow.v1`), failure root-cause analysis (`analyze-failure.v1`), `Redactor`, JSON Schema + `DefinitionValidator` pipeline, rate limiting, and circuit breaker. |
-| `durableflow-ai-eval` | `io.durableflow.aieval` | Evaluation harness for AI workflow generation (200-prompt dataset) and failure analysis (30 injected failure scenarios, CSV scorer, markdown report). |
+### 1. Event Sourcing & Deterministic Replay
+Every workflow transition (`WorkflowStarted`, `ActivityScheduled`, `ActivityCompleted`, `ActivityFailed`, `TimerFired`, `SignalReceived`) is appended to an immutable history log in PostgreSQL. Instead of mutating opaque state blobs, workers and engine nodes reconstruct execution state deterministically by replaying ordered events—making crash recovery exact and auditable.
 
-## Running Locally
+### 2. Fenced Worker Leasing
+External workers poll for tasks over gRPC (`WorkerService`). When a task is dispatched, the engine issues a time-bounded lease paired with a monotonically increasing **fencing token** (`attempt` / `leaseEpoch`). If a worker stalls under GC pause or network partition and its lease expires, another worker reclaims the task with a higher fencing token, and any late completion from the zombie worker is rejected.
 
-### 1. Start PostgreSQL 16
-```bash
-docker compose up -d
+### 3. Retries, Dead-Letter Queues & Compensation
+Each activity node configures bounded retry policies (max attempts, exponential backoff, jitter, and non-retryable error classes). Tasks that exhaust retries transition to a dead-letter state and trigger saga-style compensation steps where configured.
+
+### 4. Durable Timers & External Signals
+Sleep steps and activity timeouts are persisted in PostgreSQL rather than held in JVM memory. A sharded timer poller claims due timers with `FOR UPDATE SKIP LOCKED` and appends `TimerFired` events on schedule—surviving server restarts without losing wakeups. External systems can inject asynchronous events (`SignalReceived`) with idempotency keys to unblock waiting workflows.
+
+### 5. Safe AI DAG Generation & Failure Analysis
+- **Natural-Language to DAG:** Translates user prompts into workflow definitions validated against both JSON Schema and semantic graph checks (acyclic structure, registered activity types, valid retry bounds), with a single automated repair pass before human approval.
+- **Redacted Failure Triage:** Strips PII, credentials, and high-entropy secrets (`[REDACTED:SECRET]`) before sending execution timelines and stack traces to an LLM for structured root-cause diagnosis.
+
+## Design Decisions & Trade-Offs
+
+| Decision | Choice | Why & Trade-Off |
+| :--- | :--- | :--- |
+| **State Model** | Event Sourcing + Replay | Guarantees exact crash recovery, auditability, and time-travel debugging in the UI, at the cost of snapshot/replay overhead on long histories (mitigated via Redis state caching). |
+| **Queue & Storage** | PostgreSQL (`FOR UPDATE SKIP LOCKED` + Transactional Outbox) | Keeps workflow history, task queues, leases, timers, and outbox events inside a single ACID boundary—eliminating dual-write drift between a DB and a separate broker, trading raw broker peak throughput for transactional correctness. |
+| **Delivery Semantics** | At-Least-Once + Idempotency Keys & Fencing Tokens | Distributed networks cannot guarantee exactly-once execution without heavy 2PC; combining at-least-once dispatch with fencing tokens and activity idempotency keys prevents duplicate side effects cleanly. |
+| **Cross-Node Live UI** | PostgreSQL `LISTEN / NOTIFY` + SSE | Delivers sub-second timeline updates across multi-node API servers without introducing Kafka/RabbitMQ solely for UI fan-out. |
+
+## Verification, Benchmarks & Reports
+
+All core engine invariants, chaos fault-injection scenarios, throughput benchmarks, and AI evaluation harnesses are reproducible directly from this repository:
+
+| Capability / Claim | Automated Verification | Report / Artifact |
+| :--- | :--- | :--- |
+| **Deterministic Replay, Leasing & Timers** | Unit & Testcontainers integration suites (`durableflow-engine`, `durableflow-server`) | `mvn -B checkstyle:check verify` |
+| **Throughput & Latency Benchmarks** | Load harness (`durableflow-demo` / benchmark runner) | [`docs/benchmarks.md`](docs/benchmarks.md) |
+| **Crash, Partition & Lease-Expiry Recovery** | Automated chaos fault-injection suite (`durableflow-chaos`) | [`docs/chaos-report.md`](docs/chaos-report.md) |
+| **Multi-Tenancy, RBAC & Cross-Node SSE** | Security & SSE integration tests (`durableflow-server`, `dashboard/e2e`) | `cd dashboard && npm test` |
+| **AI DAG Generation (200 Prompts) & Failure Triage (30 Scenarios)** | `durableflow-ai-eval` CLI (`--provider fake` in CI; OpenAI/Anthropic supported) | [`docs/ai-features.md`](docs/ai-features.md) · [`docs/ai-evaluation.md`](docs/ai-evaluation.md) |
+| **Distributed Tracing (REST, gRPC, Engine, SDK)** | `TracingConfigTest`, `TracePropagationTest` (OpenTelemetry / W3C `traceparent`) | [`docs/demo-script.md`](docs/demo-script.md) |
+
+## Repository Structure
+
+```text
+DurableFlow/
+├── durableflow-model/        # Domain models, workflow DAG definitions, validation
+├── durableflow-proto/        # gRPC & Protobuf contracts (WorkerService, PollRequest)
+├── durableflow-engine/       # Event-sourced replay engine, leases, timers, sharding, tracing
+├── durableflow-server/       # Spring Boot REST/gRPC APIs, JWT/RBAC, SSE, outbox
+├── durableflow-worker-sdk/   # Java worker runtime, polling loop, heartbeat & fencing client
+├── durableflow-ai/           # Prompt builder, PII/secret redactor, DAG repair & failure analyzer
+├── durableflow-ai-eval/      # CLI benchmark harness (200 generation prompts + 30 fault cases)
+├── durableflow-chaos/        # Automated fault-injection & recovery test harness
+├── durableflow-demo/         # Sample workflows & load generator
+├── dashboard/                # React + TypeScript + XYFlow DAG editor & live execution UI
+├── docs/                     # Architecture, AI evaluation, benchmarks, chaos & demo guides
+└── demo.sh                   # One-command Docker Compose local stack launcher
 ```
-
-### 2. Build and Run All Tests (Unit + Integration + E2E + JaCoCo)
-```bash
-mvn verify
-```
-
-### 3. Run the Server
-```bash
-java -jar durableflow-server/target/durableflow-server-0.1.0-SNAPSHOT-exec.jar
-```
-Environment overrides:
-- `DURABLEFLOW_DB_URL` (default `jdbc:postgresql://localhost:5432/durableflow`)
-- `DURABLEFLOW_DB_USER` (default `durableflow`)
-- `DURABLEFLOW_DB_PASSWORD` (default `durableflow`)
-- `DURABLEFLOW_GRPC_PORT` (default `9090`)
-
-### 4. Run the Demo Workers
-```bash
-mvn -B -DskipTests install -pl durableflow-demo -am
-mvn -pl durableflow-demo exec:java -Dexec.mainClass=io.durableflow.demo.OrderFulfilmentWorkerMain
-```
-
-### 5. Register & Run a Workflow via `curl`
-Or run `./durableflow-demo/run-demo.sh`, or execute manually:
-
-```bash
-# Register the order-fulfilment workflow definition
-curl -X POST http://localhost:8080/api/v1/definitions \
-  -H "Content-Type: application/json" \
-  -d @durableflow-demo/src/main/resources/order-fulfilment.json
-
-# Start an execution
-curl -X POST http://localhost:8080/api/v1/executions \
-  -H "Content-Type: application/json" \
-  -d '{"definition":"order-fulfilment","input":{"orderId":"ord-1001","sku":"WIDGET-42","amountCents":4999}}'
-
-# Check execution status & event history
-curl http://localhost:8080/api/v1/executions/<executionId>
-curl http://localhost:8080/api/v1/executions/<executionId>/history
-```
-
-## Workflow JSON Format
-
-```json
-{
-  "name": "order-fulfilment",
-  "version": 1,
-  "activities": [
-    {
-      "id": "reserve-stock",
-      "type": "reserve-stock",
-      "dependsOn": []
-    },
-    {
-      "id": "charge-payment",
-      "type": "charge-payment",
-      "dependsOn": ["reserve-stock"],
-      "condition": {
-        "activityId": "reserve-stock",
-        "key": "reserved",
-        "operator": "equals",
-        "expected": true
-      },
-      "retryPolicy": {
-        "maxAttempts": 3,
-        "initialIntervalMs": 500,
-        "backoffCoefficient": 2.0,
-        "maxIntervalMs": 5000,
-        "jitter": 0.1
-      },
-      "timeouts": {
-        "startToCloseMs": 30000,
-        "scheduleToCloseMs": 300000
-      }
-    }
-  ]
-}
-```
-
-## Roadmap
-
-| Phase | Scope | Status |
-| --- | --- | --- |
-| **Phase 1: Core Engine** | DAG model & validator, event-sourced history in PostgreSQL, optimistic concurrency `EventStore`, deterministic `Decider`, `SKIP LOCKED` `TaskQueue`, REST + gRPC server, Worker SDK, order-fulfilment demo, and Testcontainers E2E suite. | Complete |
-| **Phase 2: Reliability & Time** | Worker leases, heartbeats (`WorkerService.Heartbeat`), exponential retry backoff scheduling, durable timers, external signals, child workflows, graceful cancellation, and Prometheus/Actuator metrics. | Complete |
-| **Phase 3: Multi-Tenancy & Ops** | Namespace isolation across executions/tasks/timers/signals, dead-letter queue (DLQ) & replay, deterministic replay verification, and embedded Operator Console (`/console`). | Complete |
-| **Phase 4: Chaos at Volume & CI** | `durableflow-chaos` CLI, `EffectLedger`, reversible fault injectors, 6-invariant verification, chaos report generator, GitHub Actions CI + Checkstyle + smoke workflow. See [docs/chaos-testing.md](docs/chaos-testing.md) and [docs/chaos-report.md](docs/chaos-report.md). | Complete |
-| **Phase 5: Security, Live SSE & Dashboard** | Multi-tenant namespaces, BCrypt users + HS256 JWT RBAC, gRPC worker API keys, `pg_notify` cross-node SSE, `/graph` & `/cluster/stats`, React/TypeScript DAG dashboard, Playwright & live-latency check. See [docs/dashboard.md](docs/dashboard.md) and [docs/security.md](docs/security.md). | Complete |
-| **Phase 6: AI Features & Evaluations** | Natural-language workflow generation with single repair attempt & confirmation gate, failure root-cause analysis with pre-model `Redactor` & evidence verification, React dashboard AI panels, and `durableflow-ai-eval` benchmark suite. See [docs/ai-features.md](docs/ai-features.md) and [docs/ai-evaluation.md](docs/ai-evaluation.md). | Complete |
-| **Phase 7: Final Polish & Release (`v1.0.0`)** | One-command `./demo.sh`, OpenTelemetry W3C tracing & OTLP export, benchmark/chaos reports, GitHub Actions tag release workflow, traceability matrix, and 3-minute demo script. See [docs/demo-script.md](docs/demo-script.md), [docs/benchmarks.md](docs/benchmarks.md), and [docs/chaos-report.md](docs/chaos-report.md). | Complete |
-
-## Key Engineering Decisions & Trade-Offs
-
-| Decision | Rationale | Trade-Off |
-| --- | --- | --- |
-| **Append-only PostgreSQL event history + optimistic concurrency** | Single source of truth via `(execution_id, sequence_number)` PK; eliminates dual-write drift between state and history. | Replay cost grows with history length (mitigated by compacting payloads in AI analysis). |
-| **`SELECT ... FOR UPDATE SKIP LOCKED` task queue** | Zero external broker dependency for reliable task dispatch, lease reclamation, and DLQ tracking. | Lower peak throughput than Kafka/NATS at extreme scale, simpler operational footprint. |
-| **PostgreSQL `LISTEN/NOTIFY` for cross-node SSE** | Fan-out of committed history events across server replicas without introducing a separate pub/sub cluster. | Ephemeral notifications; clients resume gaps cleanly via `Last-Event-ID` DB re-query. |
-| **Pure deterministic `Decider` separated from I/O** | Enables exact state reconstruction, non-determinism checks (`replay-check`), and fast unit testing without mocks. | All side effects (timers, signals, child workflows) must flow through explicit `Command`s. |
-| **Pre-LLM `Redactor` + human confirmation gate** | Prevents secret/PII leakage to external LLMs and prevents unreviewed AI proposals from registering directly. | Slightly higher operator friction (one explicit click) in exchange for safety. |
-
-## Verification & Traceability Matrix
-
-| Capability / Claim | Automated Verification | Report / Documentation |
-| --- | --- | --- |
-| Optimistic-concurrency event store | `EventStoreIT` (`durableflow-engine`) | `durableflow-engine/target/failsafe-reports` |
-| Deterministic DAG replay & branching | `DeciderTest` (`durableflow-engine`) | `durableflow-engine/target/surefire-reports` |
-| `SKIP LOCKED` dispatch & lease reclamation | `TaskQueueIT`, `LeaseReclamationIT` (`durableflow-engine`) | `durableflow-engine/target/failsafe-reports` |
-| Durable timers, signals & child workflows | `TimerAndSignalIT`, `ApprovalWorkflowE2EIT` | `durableflow-demo/target/failsafe-reports` |
-| Namespace isolation, DLQ & replay check | `NamespaceAndReplayIT`, `DeadLetterAndConsoleIT` | `durableflow-engine/target/failsafe-reports` |
-| JWT RBAC, worker API keys & cross-node SSE | `SecurityAndIsolationIT`, `SseCrossNodeIT`, `GraphSearchAndStatsIT` | [docs/security.md](docs/security.md), [docs/dashboard.md](docs/dashboard.md) |
-| Chaos invariants & effectively-once effects | `durableflow-chaos` (`ChaosCli`) | [docs/chaos-testing.md](docs/chaos-testing.md), [docs/chaos-report.md](docs/chaos-report.md) |
-| AI workflow generation, redaction & failure analysis | `RedactorTest`, `AiEndpointsIT`, `GenerationEvalRunnerTest`, `FailureAnalysisScorerTest` | [docs/ai-features.md](docs/ai-features.md), [docs/ai-evaluation.md](docs/ai-evaluation.md) |
-| OpenTelemetry W3C trace propagation | `TracePropagationTest`, `TracingConfigTest` | `durableflow-worker-sdk` / `durableflow-server` |
-| End-to-end order fulfilment | `OrderFulfilmentE2EIT` (`durableflow-demo`) | `durableflow-demo/target/failsafe-reports` |

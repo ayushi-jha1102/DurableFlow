@@ -1,8 +1,10 @@
 package io.durableflow.server.grpc;
 
 import io.durableflow.server.DurableFlowProperties;
+import io.durableflow.server.security.WorkerApiKeyInterceptor;
 import io.grpc.Server;
 import io.grpc.ServerBuilder;
+import io.grpc.ServerInterceptors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
@@ -20,12 +22,18 @@ public class GrpcServerLifecycle implements SmartLifecycle {
     private static final Logger log = LoggerFactory.getLogger(GrpcServerLifecycle.class);
 
     private final GrpcWorkerService workerService;
+    private final WorkerApiKeyInterceptor apiKeyInterceptor;
     private final int configuredPort;
     private Server server;
     private volatile boolean running;
 
-    public GrpcServerLifecycle(GrpcWorkerService workerService, DurableFlowProperties properties) {
+    public GrpcServerLifecycle(
+            GrpcWorkerService workerService,
+            WorkerApiKeyInterceptor apiKeyInterceptor,
+            DurableFlowProperties properties
+    ) {
         this.workerService = workerService;
+        this.apiKeyInterceptor = apiKeyInterceptor;
         this.configuredPort = properties.grpc().port();
     }
 
@@ -33,7 +41,7 @@ public class GrpcServerLifecycle implements SmartLifecycle {
     public void start() {
         try {
             server = ServerBuilder.forPort(configuredPort)
-                    .addService(workerService)
+                    .addService(ServerInterceptors.intercept(workerService, apiKeyInterceptor))
                     .build()
                     .start();
             running = true;

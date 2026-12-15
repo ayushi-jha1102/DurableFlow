@@ -31,3 +31,9 @@ desktop.ini
 
 # Chaos generated per-run files (keep summary.json and .gitkeep)
 results/chaos/run-*.json
+
+# Secrets & Frontend & Loadtest outputs
+.env
+dashboard/node_modules/
+dashboard/dist/
+loadtest/results/*.json

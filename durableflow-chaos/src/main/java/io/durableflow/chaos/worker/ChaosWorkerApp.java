@@ -77,6 +77,7 @@ public final class ChaosWorkerApp {
         String grpcHost = env("DURABLEFLOW_GRPC_HOST", "localhost");
         int grpcPort = Integer.parseInt(env("DURABLEFLOW_GRPC_PORT", "9090"));
         String namespace = env("DURABLEFLOW_NAMESPACE", "default");
+        String apiKey = env("DURABLEFLOW_API_KEY", "");
         String workerId = env("CHAOS_WORKER_ID", "chaos-worker-1");
         int concurrency = Integer.parseInt(env("CHAOS_WORKER_CONCURRENCY", "8"));
         int minSleepMs = Integer.parseInt(env("CHAOS_MIN_SLEEP_MS", "50"));
@@ -95,6 +96,7 @@ public final class ChaosWorkerApp {
                 .host(grpcHost)
                 .port(grpcPort)
                 .namespace(namespace)
+                .apiKey(apiKey)
                 .workerId(workerId)
                 .concurrency(concurrency)
                 .heartbeatIntervalMs(5_000L)

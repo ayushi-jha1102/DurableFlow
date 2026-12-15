@@ -1,5 +1,6 @@
 package io.durableflow.chaos;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.durableflow.chaos.fault.FaultContext;
 import io.durableflow.chaos.ledger.EffectLedger;
 import io.durableflow.chaos.report.ChaosReportGenerator;
@@ -16,7 +17,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -24,6 +31,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -58,10 +66,17 @@ class ChaosDryRunIT {
         registry.add("durableflow.grpc.port", () -> "0");
         registry.add("durableflow.grpc.poll-timeout-ms", () -> "1000");
         registry.add("durableflow.grpc.poll-interval-ms", () -> "50");
+        registry.add("durableflow.security.jwt-secret", () -> "test-jwt-secret-that-is-at-least-32-bytes-long");
+        registry.add("durableflow.security.admin-user", () -> "admin");
+        registry.add("durableflow.security.admin-password", () -> "admin-pass-123");
+        registry.add("management.server.port", () -> "0");
     }
 
     @LocalServerPort
     private int httpPort;
+
+    @Autowired
+    private TestRestTemplate restTemplate;
 
     @Autowired
     private GrpcServerLifecycle grpcServerLifecycle;
@@ -71,6 +86,22 @@ class ChaosDryRunIT {
 
     @Test
     void dryRunExecutesWorkloadsVerifiesInvariantsAndGeneratesReport() throws Exception {
+        ResponseEntity<JsonNode> loginResp = restTemplate.postForEntity(
+                "/api/v1/auth/login",
+                Map.of("username", "admin", "password", "admin-pass-123"),
+                JsonNode.class);
+        String token = loginResp.getBody().get("accessToken").asText();
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(token);
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        ResponseEntity<JsonNode> keyResp = restTemplate.exchange(
+                "/api/v1/admin/api-keys",
+                HttpMethod.POST,
+                new HttpEntity<>(Map.of("name", "chaos-it-key", "namespace", "default"), headers),
+                JsonNode.class);
+        String apiKey = keyResp.getBody().get("apiKey").asText();
+
         EffectLedger ledger = new EffectLedger(
                 LEDGER_DB.getJdbcUrl(), LEDGER_DB.getUsername(), LEDGER_DB.getPassword());
         ledger.ensureSchema();
@@ -78,6 +109,7 @@ class ChaosDryRunIT {
         try (WorkerRunner worker = WorkerRunner.builder()
                 .host("localhost")
                 .port(grpcServerLifecycle.getPort())
+                .apiKey(apiKey)
                 .workerId("chaos-it-worker")
                 .concurrency(4)
                 .registry(ChaosWorkerApp.buildRegistry(ledger, "chaos-it-worker", 10, 30, 0.1))
@@ -87,7 +119,8 @@ class ChaosDryRunIT {
             ChaosRunner runner = new ChaosRunner(
                     "http://localhost:" + httpPort,
                     ledger,
-                    FaultContext.defaults(true)
+                    FaultContext.defaults(true),
+                    token
             );
 
             Path outDir = tempDir.resolve("chaos");

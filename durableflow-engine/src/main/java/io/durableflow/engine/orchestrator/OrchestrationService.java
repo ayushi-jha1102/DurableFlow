@@ -4,8 +4,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.NullNode;
+import io.durableflow.engine.decider.ActivityStatus;
 import io.durableflow.engine.decider.Command;
 import io.durableflow.engine.decider.Decider;
+import io.durableflow.engine.decider.ExecutionState;
 import io.durableflow.engine.decider.ExecutionStatus;
 import io.durableflow.engine.decider.ReplayResult;
 import io.durableflow.engine.decider.ReplayVerifier;
@@ -166,9 +168,12 @@ public class OrchestrationService {
         JsonNode normalizedInput = input != null ? input : NullNode.getInstance();
 
         return transactionTemplate.execute(status -> {
+            jdbcClient.sql("INSERT INTO namespaces (name) VALUES (:ns) ON CONFLICT DO NOTHING")
+                    .param("ns", ns)
+                    .update();
             WorkflowDefinition definition = (version != null
-                    ? definitionRepository.findByNameAndVersion(definitionName, version)
-                    : definitionRepository.findLatest(definitionName))
+                    ? definitionRepository.findByNameAndVersion(ns, definitionName, version)
+                    : definitionRepository.findLatest(ns, definitionName))
                     .orElseThrow(() -> new NotFoundException("Workflow definition not found: " + definitionName));
 
             UUID executionId = UUID.randomUUID();
@@ -417,13 +422,158 @@ public class OrchestrationService {
     }
 
     /**
+     * Searches executions within {@code namespace} with optional status, definition, time-range,
+     * prefix/query, and sort parameters.
+     */
+    public List<WorkflowExecution> searchExecutions(
+            String namespace,
+            List<ExecutionStatus> statuses,
+            String definitionName,
+            Instant from,
+            Instant to,
+            String query,
+            String sort,
+            int page,
+            int pageSize
+    ) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(Math.max(1, pageSize), 100);
+        int offset = safePage * safeSize;
+        String ns = normalizeNamespace(namespace);
+
+        StringBuilder sql = new StringBuilder("""
+                SELECT id, namespace, definition_name, definition_version, status,
+                       input::text AS input_json, result::text AS result_json,
+                       created_at, updated_at, parent_execution_id, parent_activity_id
+                FROM executions
+                WHERE namespace = :namespace
+                """);
+
+        if (statuses != null && !statuses.isEmpty()) {
+            sql.append(" AND status IN (:statuses)");
+        }
+        if (definitionName != null && !definitionName.isBlank()) {
+            sql.append(" AND definition_name = :definitionName");
+        }
+        if (from != null) {
+            sql.append(" AND created_at >= :fromTs");
+        }
+        if (to != null) {
+            sql.append(" AND created_at <= :toTs");
+        }
+        if (query != null && !query.isBlank()) {
+            sql.append(" AND (id::text ILIKE :q OR definition_name ILIKE :q)");
+        }
+
+        String orderClause = "created_asc".equalsIgnoreCase(sort)
+                ? " ORDER BY created_at ASC"
+                : " ORDER BY created_at DESC";
+        sql.append(orderClause).append(" LIMIT :limit OFFSET :offset");
+
+        JdbcClient.StatementSpec spec = jdbcClient.sql(sql.toString())
+                .param("namespace", ns)
+                .param("limit", safeSize)
+                .param("offset", offset);
+
+        if (statuses != null && !statuses.isEmpty()) {
+            spec = spec.param("statuses", statuses.stream().map(Enum::name).toList());
+        }
+        if (definitionName != null && !definitionName.isBlank()) {
+            spec = spec.param("definitionName", definitionName.trim());
+        }
+        if (from != null) {
+            spec = spec.param("fromTs", Timestamp.from(from));
+        }
+        if (to != null) {
+            spec = spec.param("toTs", Timestamp.from(to));
+        }
+        if (query != null && !query.isBlank()) {
+            spec = spec.param("q", "%" + query.trim() + "%");
+        }
+
+        return spec.query(this::mapExecution).list();
+    }
+
+    /**
+     * Builds an {@link ExecutionGraph} by replaying stored history with {@link Decider}.
+     */
+    public ExecutionGraph getExecutionGraph(UUID executionId) {
+        WorkflowExecution execution = getExecution(executionId)
+                .orElseThrow(() -> new NotFoundException("Execution not found: " + executionId));
+        WorkflowDefinition definition = definitionRepository
+                .findByNameAndVersion(execution.namespace(), execution.definitionName(), execution.definitionVersion())
+                .orElseThrow(() -> new IllegalStateException(
+                        "Pinned definition not found: " + execution.definitionName()
+                                + " v" + execution.definitionVersion()));
+
+        List<StoredEvent> stored = eventStore.load(executionId);
+        List<HistoryEvent> events = stored.stream().map(StoredEvent::payload).toList();
+        ExecutionState state = Decider.replay(definition, events);
+
+        java.util.Map<String, Instant> startedAtMap = new java.util.HashMap<>();
+        java.util.Map<String, Instant> completedAtMap = new java.util.HashMap<>();
+        java.util.Map<String, String> lastErrorMap = new java.util.HashMap<>();
+
+        for (StoredEvent se : stored) {
+            switch (se.payload()) {
+                case ActivityStarted s -> startedAtMap.putIfAbsent(s.activityId(), se.timestamp());
+                case TimerScheduled s -> startedAtMap.putIfAbsent(s.activityId(), se.timestamp());
+                case ActivityCompleted c -> completedAtMap.put(c.activityId(), se.timestamp());
+                case TimerFired f -> completedAtMap.put(f.activityId(), se.timestamp());
+                case SignalConsumed sc -> completedAtMap.put(sc.activityId(), se.timestamp());
+                case ActivitySkipped sk -> completedAtMap.put(sk.activityId(), se.timestamp());
+                case ActivityFailed f -> lastErrorMap.put(f.activityId(), f.error());
+                case ActivityTimedOut t -> lastErrorMap.put(t.activityId(), t.reason());
+                default -> {
+                }
+            }
+        }
+
+        List<ExecutionGraph.GraphNode> nodes = new ArrayList<>();
+        List<ExecutionGraph.GraphEdge> edges = new ArrayList<>();
+        for (var act : definition.activities()) {
+            String kind = act.isTimerActivity() ? "TIMER"
+                    : act.isSignalWaitActivity() ? "SIGNAL"
+                    : act.isChildWorkflowActivity() ? "CHILD_WORKFLOW"
+                    : "ACTIVITY";
+            Instant start = startedAtMap.get(act.id());
+            Instant end = completedAtMap.get(act.id());
+            Long durationMs = (start != null && end != null)
+                    ? java.time.Duration.between(start, end).toMillis()
+                    : null;
+            nodes.add(new ExecutionGraph.GraphNode(
+                    act.id(),
+                    act.type(),
+                    kind,
+                    state.activityStatuses().getOrDefault(act.id(), ActivityStatus.NOT_SCHEDULED),
+                    state.activityAttempts().getOrDefault(act.id(), 0),
+                    start,
+                    end,
+                    durationMs,
+                    lastErrorMap.get(act.id())
+            ));
+            for (String dep : act.dependsOn()) {
+                edges.add(new ExecutionGraph.GraphEdge(dep, act.id()));
+            }
+        }
+
+        return new ExecutionGraph(
+                definition.name(),
+                definition.version(),
+                state.status(),
+                List.copyOf(nodes),
+                List.copyOf(edges)
+        );
+    }
+
+    /**
      * Performs a non-destructive deterministic replay check on {@code executionId}.
      */
     public ReplayResult verifyReplay(UUID executionId) {
         WorkflowExecution execution = getExecution(executionId)
                 .orElseThrow(() -> new NotFoundException("Execution not found: " + executionId));
         WorkflowDefinition definition = definitionRepository
-                .findByNameAndVersion(execution.definitionName(), execution.definitionVersion())
+                .findByNameAndVersion(execution.namespace(), execution.definitionName(), execution.definitionVersion())
                 .orElseThrow(() -> new IllegalStateException(
                         "Pinned definition not found: " + execution.definitionName() + " v" + execution.definitionVersion()));
         List<StoredEvent> stored = eventStore.load(executionId);
@@ -489,7 +639,7 @@ public class OrchestrationService {
             }
 
             WorkflowDefinition definition = definitionRepository
-                    .findByNameAndVersion(execution.definitionName(), execution.definitionVersion())
+                    .findByNameAndVersion(execution.namespace(), execution.definitionName(), execution.definitionVersion())
                     .orElseThrow(() -> new IllegalStateException(
                             "Pinned definition not found: " + execution.definitionName() + " v" + execution.definitionVersion()));
 

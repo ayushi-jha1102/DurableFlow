@@ -18,6 +18,7 @@ public final class OrderFulfilmentWorkerMain {
     public static void main(String[] args) throws InterruptedException {
         String host = System.getenv().getOrDefault("DURABLEFLOW_GRPC_HOST", "localhost");
         int port = Integer.parseInt(System.getenv().getOrDefault("DURABLEFLOW_GRPC_PORT", "9090"));
+        String apiKey = System.getenv().getOrDefault("DURABLEFLOW_API_KEY", "");
 
         FakePaymentService paymentService = new FakePaymentService();
         OrderFulfilmentActivities activities = new OrderFulfilmentActivities(paymentService);
@@ -25,6 +26,7 @@ public final class OrderFulfilmentWorkerMain {
         WorkerRunner runner = WorkerRunner.builder()
                 .host(host)
                 .port(port)
+                .apiKey(apiKey)
                 .workerId("order-fulfilment-worker-1")
                 .concurrency(4)
                 .registry(activities.toRegistry())

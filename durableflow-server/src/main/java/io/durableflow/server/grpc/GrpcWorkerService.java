@@ -18,6 +18,7 @@ import io.durableflow.proto.worker.v1.PollRequest;
 import io.durableflow.proto.worker.v1.Task;
 import io.durableflow.proto.worker.v1.WorkerServiceGrpc;
 import io.durableflow.server.DurableFlowProperties;
+import io.durableflow.server.security.WorkerApiKeyInterceptor;
 import io.grpc.Context;
 import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
@@ -60,7 +61,17 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
 
     @Override
     public void pollTask(PollRequest request, StreamObserver<Task> responseObserver) {
-        String namespace = request.getNamespace().isBlank() ? "default" : request.getNamespace();
+        String keyNamespace = WorkerApiKeyInterceptor.NAMESPACE_CONTEXT_KEY.get();
+        String requestedNs = request.getNamespace();
+        if (keyNamespace != null && !requestedNs.isBlank() && !requestedNs.equals(keyNamespace)) {
+            responseObserver.onError(Status.PERMISSION_DENIED
+                    .withDescription("API key for namespace '" + keyNamespace
+                            + "' cannot poll namespace '" + requestedNs + "'")
+                    .asRuntimeException());
+            return;
+        }
+        String namespace = keyNamespace != null ? keyNamespace
+                : (requestedNs.isBlank() ? "default" : requestedNs);
         String workerId = request.getWorkerId();
         List<String> activityTypes = request.getActivityTypesList();
         if (workerId.isBlank() || activityTypes.isEmpty()) {
@@ -104,10 +115,13 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
     public void completeTask(CompleteTaskRequest request, StreamObserver<CompleteTaskResponse> responseObserver) {
         try {
             UUID taskId = UUID.fromString(request.getTaskId());
+            verifyTaskNamespace(taskId);
             JsonNode result = parseJson(request.getResult());
             orchestrationService.onActivityCompleted(taskId, result);
             responseObserver.onNext(CompleteTaskResponse.getDefaultInstance());
             responseObserver.onCompleted();
+        } catch (SecurityException e) {
+            responseObserver.onError(Status.PERMISSION_DENIED.withDescription(e.getMessage()).asRuntimeException());
         } catch (IllegalArgumentException e) {
             responseObserver.onError(Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
         } catch (NotFoundException e) {
@@ -122,9 +136,12 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
     public void failTask(FailTaskRequest request, StreamObserver<FailTaskResponse> responseObserver) {
         try {
             UUID taskId = UUID.fromString(request.getTaskId());
+            verifyTaskNamespace(taskId);
             orchestrationService.onActivityFailed(taskId, request.getError(), request.getRetryable());
             responseObserver.onNext(FailTaskResponse.getDefaultInstance());
             responseObserver.onCompleted();
+        } catch (SecurityException e) {
+            responseObserver.onError(Status.PERMISSION_DENIED.withDescription(e.getMessage()).asRuntimeException());
         } catch (IllegalArgumentException e) {
             responseObserver.onError(Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
         } catch (NotFoundException e) {
@@ -139,6 +156,7 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
     public void heartbeat(HeartbeatRequest request, StreamObserver<HeartbeatResponse> responseObserver) {
         try {
             UUID taskId = UUID.fromString(request.getTaskId());
+            verifyTaskNamespace(taskId);
             boolean extended = taskQueue.heartbeat(taskId, TaskQueue.DEFAULT_LEASE_DURATION);
             if (!extended) {
                 responseObserver.onError(Status.NOT_FOUND
@@ -148,11 +166,26 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
             }
             responseObserver.onNext(HeartbeatResponse.getDefaultInstance());
             responseObserver.onCompleted();
+        } catch (SecurityException e) {
+            responseObserver.onError(Status.PERMISSION_DENIED.withDescription(e.getMessage()).asRuntimeException());
         } catch (IllegalArgumentException e) {
             responseObserver.onError(Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
         } catch (Exception e) {
             log.error("Error processing heartbeat for task {}", request.getTaskId(), e);
             responseObserver.onError(Status.INTERNAL.withDescription(e.getMessage()).asRuntimeException());
+        }
+    }
+
+    private void verifyTaskNamespace(UUID taskId) {
+        String keyNamespace = WorkerApiKeyInterceptor.NAMESPACE_CONTEXT_KEY.get();
+        if (keyNamespace == null) {
+            return;
+        }
+        QueuedTask task = taskQueue.findById(taskId)
+                .orElseThrow(() -> new NotFoundException("Task not found: " + taskId));
+        if (!keyNamespace.equals(task.namespace())) {
+            throw new SecurityException("API key for namespace '" + keyNamespace
+                    + "' cannot access task in namespace '" + task.namespace() + "'");
         }
     }
 

@@ -14,7 +14,9 @@ import io.durableflow.proto.worker.v1.Task;
 import io.durableflow.proto.worker.v1.WorkerServiceGrpc;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
+import io.grpc.Metadata;
 import io.grpc.StatusRuntimeException;
+import io.grpc.stub.MetadataUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -61,7 +63,15 @@ public final class WorkerRunner implements AutoCloseable {
         this.channel = ManagedChannelBuilder.forAddress(builder.host, builder.port)
                 .usePlaintext()
                 .build();
-        this.stub = WorkerServiceGrpc.newBlockingStub(channel);
+        WorkerServiceGrpc.WorkerServiceBlockingStub baseStub = WorkerServiceGrpc.newBlockingStub(channel);
+        if (builder.apiKey != null && !builder.apiKey.isBlank()) {
+            Metadata headers = new Metadata();
+            Metadata.Key<String> authKey = Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER);
+            headers.put(authKey, "Bearer " + builder.apiKey.trim());
+            this.stub = baseStub.withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers));
+        } else {
+            this.stub = baseStub;
+        }
     }
 
     public static Builder builder() {
@@ -288,6 +298,7 @@ public final class WorkerRunner implements AutoCloseable {
         private int port = 9090;
         private String workerId = "worker-" + UUID.randomUUID().toString().substring(0, 8);
         private String namespace = "default";
+        private String apiKey;
         private int concurrency = 4;
         private long heartbeatIntervalMs = 10_000L;
         private ActivityRegistry registry;
@@ -310,6 +321,11 @@ public final class WorkerRunner implements AutoCloseable {
 
         public Builder namespace(String namespace) {
             this.namespace = namespace;
+            return this;
+        }
+
+        public Builder apiKey(String apiKey) {
+            this.apiKey = apiKey;
             return this;
         }
 

@@ -26,12 +26,25 @@ durableflow:
     - chaos-merge
     - chaos-finalize
     - chaos-step
+  security:
+    jwt-secret: ${DURABLEFLOW_JWT_SECRET:}
+    jwt-ttl-seconds: ${DURABLEFLOW_JWT_TTL_SECONDS:3600}
+    admin-user: ${DURABLEFLOW_ADMIN_USER:}
+    admin-password: ${DURABLEFLOW_ADMIN_PASSWORD:}
+  cors:
+    allowed-origins:
+      - ${DURABLEFLOW_CORS_ORIGIN:http://localhost:5173}
+      - http://localhost:3000
+  prometheus:
+    url: ${DURABLEFLOW_PROMETHEUS_URL:}
 
 logging:
   level:
     io.durableflow: INFO
 
 management:
+  server:
+    port: ${DURABLEFLOW_MANAGEMENT_PORT:8081}
   endpoints:
     web:
       exposure:

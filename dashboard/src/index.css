@@ -1,0 +1,16 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@keyframes rowFlash {
+  0% {
+    background-color: rgba(56, 189, 248, 0.25);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.row-flash {
+  animation: rowFlash 1.2s ease-out;
+}

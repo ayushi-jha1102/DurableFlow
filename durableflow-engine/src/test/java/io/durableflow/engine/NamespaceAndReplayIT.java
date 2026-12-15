@@ -39,6 +39,11 @@ class NamespaceAndReplayIT extends PostgresTestBase {
         String type = "ns-act-" + UUID.randomUUID();
 
         definitionRepository.register(
+                "tenant-a",
+                WorkflowDefinition.builder(defName).activity("step", type).build(),
+                Set.of(type));
+        definitionRepository.register(
+                "tenant-b",
                 WorkflowDefinition.builder(defName).activity("step", type).build(),
                 Set.of(type));
 

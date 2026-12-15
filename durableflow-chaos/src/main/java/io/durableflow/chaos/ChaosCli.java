@@ -72,6 +72,12 @@ public final class ChaosCli implements Runnable {
         @Option(names = "--server-url", defaultValue = "http://localhost:8080", description = "DurableFlow REST URL")
         String serverUrl;
 
+        @Option(names = "--username", defaultValue = "${DURABLEFLOW_ADMIN_USER:-admin}", description = "REST auth username")
+        String username;
+
+        @Option(names = "--password", defaultValue = "${DURABLEFLOW_ADMIN_PASSWORD:-}", description = "REST auth password")
+        String password;
+
         @Option(names = "--ledger-url",
                 defaultValue = "jdbc:postgresql://localhost:5433/effect_ledger",
                 description = "EffectLedger PostgreSQL JDBC URL")
@@ -102,6 +108,9 @@ public final class ChaosCli implements Runnable {
             ledger.ensureSchema();
 
             ChaosRunner runner = new ChaosRunner(serverUrl, ledger, FaultContext.defaults(dryRun));
+            if (password != null && !password.isBlank()) {
+                runner.login(username, password);
+            }
 
             int failures = 0;
             for (int i = 1; i <= effectiveRuns; i++) {

@@ -18,7 +18,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -29,6 +33,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,6 +62,10 @@ class OrderFulfilmentE2EIT {
         registry.add("durableflow.grpc.port", () -> "0");
         registry.add("durableflow.grpc.poll-timeout-ms", () -> "1000");
         registry.add("durableflow.grpc.poll-interval-ms", () -> "50");
+        registry.add("durableflow.security.jwt-secret", () -> "test-jwt-secret-that-is-at-least-32-bytes-long");
+        registry.add("durableflow.security.admin-user", () -> "admin");
+        registry.add("durableflow.security.admin-password", () -> "admin-pass-123");
+        registry.add("management.server.port", () -> "0");
     }
 
     @Autowired
@@ -70,6 +79,10 @@ class OrderFulfilmentE2EIT {
 
     @Test
     void orderFulfilmentWorkflowCompletesAndReplaysDeterministically() throws Exception {
+        String token = login("admin", "admin-pass-123");
+        HttpHeaders headers = authHeaders(token);
+        String apiKey = createApiKey(headers, "order-e2e-worker", "default");
+
         WorkflowDefinition definition;
         try (InputStream is = getClass().getResourceAsStream("/order-fulfilment.json")) {
             assertThat(is).isNotNull();
@@ -77,8 +90,11 @@ class OrderFulfilmentE2EIT {
         }
 
         // 1. Register workflow definition via REST
-        ResponseEntity<WorkflowDefinition> defResponse = restTemplate.postForEntity(
-                "/api/v1/definitions", definition, WorkflowDefinition.class);
+        ResponseEntity<WorkflowDefinition> defResponse = restTemplate.exchange(
+                "/api/v1/definitions",
+                HttpMethod.POST,
+                new HttpEntity<>(definition, headers),
+                WorkflowDefinition.class);
         assertThat(defResponse.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         WorkflowDefinition registeredDef = defResponse.getBody();
         assertThat(registeredDef).isNotNull();
@@ -91,6 +107,7 @@ class OrderFulfilmentE2EIT {
         try (WorkerRunner worker = WorkerRunner.builder()
                 .host("localhost")
                 .port(grpcServerLifecycle.getPort())
+                .apiKey(apiKey)
                 .workerId("e2e-worker")
                 .concurrency(2)
                 .registry(activities.toRegistry())
@@ -102,22 +119,27 @@ class OrderFulfilmentE2EIT {
                     .put("orderId", "ord-9001")
                     .put("sku", "WIDGET-42")
                     .put("amountCents", 4999);
-            ResponseEntity<StartExecutionResponse> startResponse = restTemplate.postForEntity(
+            ResponseEntity<StartExecutionResponse> startResponse = restTemplate.exchange(
                     "/api/v1/executions",
-                    new StartExecutionRequest("order-fulfilment", input),
+                    HttpMethod.POST,
+                    new HttpEntity<>(new StartExecutionRequest("order-fulfilment", input), headers),
                     StartExecutionResponse.class);
             assertThat(startResponse.getStatusCode()).isEqualTo(HttpStatus.CREATED);
             assertThat(startResponse.getBody()).isNotNull();
             UUID executionId = startResponse.getBody().executionId();
 
             // 4. Poll REST API until execution reaches COMPLETED
-            JsonNode executionJson = awaitCompletion(executionId, Duration.ofSeconds(15));
+            JsonNode executionJson = awaitCompletion(executionId, headers, Duration.ofSeconds(15));
             assertThat(executionJson.get("status").asText()).isEqualTo("COMPLETED");
             assertThat(paymentService.recordedChargeCount()).isEqualTo(1);
 
             // 5. Fetch history via REST and verify deterministic replay reproduces final state
-            ResponseEntity<JsonNode> historyResponse = restTemplate.getForEntity(
-                    "/api/v1/executions/{id}/history", JsonNode.class, executionId);
+            ResponseEntity<JsonNode> historyResponse = restTemplate.exchange(
+                    "/api/v1/executions/{id}/history",
+                    HttpMethod.GET,
+                    new HttpEntity<>(headers),
+                    JsonNode.class,
+                    executionId);
             assertThat(historyResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
             JsonNode historyArray = historyResponse.getBody();
             assertThat(historyArray).isNotNull();
@@ -143,11 +165,41 @@ class OrderFulfilmentE2EIT {
         }
     }
 
-    private JsonNode awaitCompletion(UUID executionId, Duration timeout) throws InterruptedException {
+    private String login(String username, String password) {
+        ResponseEntity<JsonNode> resp = restTemplate.postForEntity(
+                "/api/v1/auth/login",
+                Map.of("username", username, "password", password),
+                JsonNode.class);
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        return resp.getBody().get("accessToken").asText();
+    }
+
+    private String createApiKey(HttpHeaders headers, String name, String namespace) {
+        ResponseEntity<JsonNode> resp = restTemplate.exchange(
+                "/api/v1/admin/api-keys",
+                HttpMethod.POST,
+                new HttpEntity<>(Map.of("name", name, "namespace", namespace), headers),
+                JsonNode.class);
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        return resp.getBody().get("apiKey").asText();
+    }
+
+    private static HttpHeaders authHeaders(String token) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(token);
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        return headers;
+    }
+
+    private JsonNode awaitCompletion(UUID executionId, HttpHeaders headers, Duration timeout) throws InterruptedException {
         Instant deadline = Instant.now().plus(timeout);
         while (Instant.now().isBefore(deadline)) {
-            ResponseEntity<JsonNode> resp = restTemplate.getForEntity(
-                    "/api/v1/executions/{id}", JsonNode.class, executionId);
+            ResponseEntity<JsonNode> resp = restTemplate.exchange(
+                    "/api/v1/executions/{id}",
+                    HttpMethod.GET,
+                    new HttpEntity<>(headers),
+                    JsonNode.class,
+                    executionId);
             if (resp.getStatusCode() == HttpStatus.OK && resp.getBody() != null) {
                 String status = resp.getBody().get("status").asText();
                 if ("COMPLETED".equals(status) || "FAILED".equals(status)) {

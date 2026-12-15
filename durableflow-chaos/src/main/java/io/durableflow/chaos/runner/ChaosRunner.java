@@ -57,8 +57,13 @@ public final class ChaosRunner {
     private final ObjectMapper objectMapper;
     private final EventSerializer eventSerializer;
     private final Map<String, FaultInjector> injectors;
+    private volatile String bearerToken;
 
     public ChaosRunner(String serverBaseUrl, EffectLedger ledger, FaultContext faultContext) {
+        this(serverBaseUrl, ledger, faultContext, null);
+    }
+
+    public ChaosRunner(String serverBaseUrl, EffectLedger ledger, FaultContext faultContext, String bearerToken) {
         this.serverBaseUrl = Objects.requireNonNull(serverBaseUrl).replaceAll("/+$", "");
         this.ledger = Objects.requireNonNull(ledger);
         this.faultContext = Objects.requireNonNull(faultContext);
@@ -66,6 +71,26 @@ public final class ChaosRunner {
         this.objectMapper = EventSerializer.createDefaultObjectMapper();
         this.eventSerializer = new EventSerializer(objectMapper);
         this.injectors = buildInjectorRegistry();
+        this.bearerToken = bearerToken;
+    }
+
+    public void login(String username, String password) {
+        try {
+            String body = objectMapper.writeValueAsString(Map.of("username", username, "password", password));
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(serverBaseUrl + "/api/v1/auth/login"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() >= 400) {
+                throw new IllegalStateException("ChaosRunner login failed: " + resp.statusCode());
+            }
+            this.bearerToken = objectMapper.readTree(resp.body()).get("accessToken").asText();
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to authenticate ChaosRunner", e);
+        }
     }
 
     public static Map<String, FaultInjector> buildInjectorRegistry() {
@@ -207,11 +232,19 @@ public final class ChaosRunner {
         return result;
     }
 
+    private HttpRequest.Builder authorizedRequest(String path) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create(serverBaseUrl + path));
+        if (bearerToken != null && !bearerToken.isBlank()) {
+            builder.header("Authorization", "Bearer " + bearerToken);
+        }
+        return builder;
+    }
+
     private void registerDefinition(WorkflowDefinition definition) {
         try {
             String json = objectMapper.writeValueAsString(definition);
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(serverBaseUrl + "/api/v1/definitions"))
+            HttpRequest req = authorizedRequest("/api/v1/definitions")
                     .timeout(Duration.ofSeconds(10))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(json))
@@ -232,8 +265,7 @@ public final class ChaosRunner {
                     "definition", definitionName,
                     "input", Map.of("orderId", "chaos-" + index, "amountCents", 2500)
             ));
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(serverBaseUrl + "/api/v1/executions"))
+            HttpRequest req = authorizedRequest("/api/v1/executions")
                     .timeout(Duration.ofSeconds(10))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body))
@@ -251,8 +283,7 @@ public final class ChaosRunner {
 
     private void sendSignal(String executionId, String signalName) {
         try {
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(serverBaseUrl + "/api/v1/executions/" + executionId + "/signals/" + signalName))
+            HttpRequest req = authorizedRequest("/api/v1/executions/" + executionId + "/signals/" + signalName)
                     .timeout(Duration.ofSeconds(5))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString("{\"approvedBy\":\"chaos\"}"))
@@ -267,8 +298,7 @@ public final class ChaosRunner {
         String lastStatus = "UNKNOWN";
         while (Instant.now().isBefore(deadline)) {
             try {
-                HttpRequest req = HttpRequest.newBuilder()
-                        .uri(URI.create(serverBaseUrl + "/api/v1/executions/" + executionId))
+                HttpRequest req = authorizedRequest("/api/v1/executions/" + executionId)
                         .timeout(Duration.ofSeconds(5))
                         .GET()
                         .build();
@@ -289,8 +319,7 @@ public final class ChaosRunner {
 
     private List<StoredEvent> fetchHistory(String executionId) {
         try {
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(serverBaseUrl + "/api/v1/executions/" + executionId + "/history"))
+            HttpRequest req = authorizedRequest("/api/v1/executions/" + executionId + "/history")
                     .timeout(Duration.ofSeconds(10))
                     .GET()
                     .build();

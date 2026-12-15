@@ -81,6 +81,20 @@ public class EventStore {
                         ex);
             }
         }
+
+        String namespace = jdbcClient.sql("SELECT namespace FROM executions WHERE id = :executionId")
+                .param("executionId", executionId)
+                .query(String.class)
+                .optional()
+                .orElse("default");
+        String notifyPayload = "{\"executionId\":\"" + executionId
+                + "\",\"namespace\":\"" + namespace.replace("\"", "")
+                + "\",\"sequence\":" + seq
+                + ",\"eventType\":\"" + events.getLast().eventType() + "\"}";
+        jdbcClient.sql("SELECT pg_notify('durableflow_events', :payload)")
+                .param("payload", notifyPayload)
+                .query(String.class)
+                .optional();
     }
 
     /**

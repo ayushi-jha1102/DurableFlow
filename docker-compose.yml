@@ -54,9 +54,25 @@ services:
       DURABLEFLOW_DB_USER: ${DURABLEFLOW_DB_USER:-durableflow}
       DURABLEFLOW_DB_PASSWORD: ${DURABLEFLOW_DB_PASSWORD:-durableflow}
       DURABLEFLOW_GRPC_PORT: 9090
+      DURABLEFLOW_JWT_SECRET: ${DURABLEFLOW_JWT_SECRET:?DURABLEFLOW_JWT_SECRET must be set}
+      DURABLEFLOW_ADMIN_USER: ${DURABLEFLOW_ADMIN_USER:-admin}
+      DURABLEFLOW_ADMIN_PASSWORD: ${DURABLEFLOW_ADMIN_PASSWORD:?DURABLEFLOW_ADMIN_PASSWORD must be set}
+      DURABLEFLOW_CORS_ORIGIN: ${DURABLEFLOW_CORS_ORIGIN:-http://localhost:3000}
     ports:
       - "8080:8080"
+      - "8081:8081"
       - "9090:9090"
+
+  dashboard:
+    build:
+      context: ./dashboard
+    container_name: durableflow-dashboard
+    profiles: ["chaos", "ui"]
+    depends_on:
+      durableflow-server:
+        condition: service_started
+    ports:
+      - "3000:80"
 
   chaos-worker:
     build:
@@ -74,6 +90,7 @@ services:
       EFFECT_LEDGER_DB_URL: jdbc:postgresql://effect-postgres:5432/effect_ledger
       EFFECT_LEDGER_DB_USER: ${DURABLEFLOW_DB_USER:-durableflow}
       EFFECT_LEDGER_DB_PASSWORD: ${DURABLEFLOW_DB_PASSWORD:-durableflow}
+      DURABLEFLOW_API_KEY: ${DURABLEFLOW_API_KEY:-}
       CHAOS_WORKER_ID: chaos-worker-1
 
 volumes:

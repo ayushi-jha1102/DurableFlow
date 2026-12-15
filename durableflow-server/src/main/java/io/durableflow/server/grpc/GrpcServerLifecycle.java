@@ -2,6 +2,7 @@ package io.durableflow.server.grpc;
 
 import io.durableflow.server.DurableFlowProperties;
 import io.durableflow.server.security.WorkerApiKeyInterceptor;
+import io.durableflow.server.tracing.GrpcTracingInterceptor;
 import io.grpc.Server;
 import io.grpc.ServerBuilder;
 import io.grpc.ServerInterceptors;
@@ -23,6 +24,7 @@ public class GrpcServerLifecycle implements SmartLifecycle {
 
     private final GrpcWorkerService workerService;
     private final WorkerApiKeyInterceptor apiKeyInterceptor;
+    private final GrpcTracingInterceptor tracingInterceptor;
     private final int configuredPort;
     private Server server;
     private volatile boolean running;
@@ -30,10 +32,12 @@ public class GrpcServerLifecycle implements SmartLifecycle {
     public GrpcServerLifecycle(
             GrpcWorkerService workerService,
             WorkerApiKeyInterceptor apiKeyInterceptor,
+            GrpcTracingInterceptor tracingInterceptor,
             DurableFlowProperties properties
     ) {
         this.workerService = workerService;
         this.apiKeyInterceptor = apiKeyInterceptor;
+        this.tracingInterceptor = tracingInterceptor;
         this.configuredPort = properties.grpc().port();
     }
 
@@ -41,7 +45,7 @@ public class GrpcServerLifecycle implements SmartLifecycle {
     public void start() {
         try {
             server = ServerBuilder.forPort(configuredPort)
-                    .addService(ServerInterceptors.intercept(workerService, apiKeyInterceptor))
+                    .addService(ServerInterceptors.intercept(workerService, tracingInterceptor, apiKeyInterceptor))
                     .build()
                     .start();
             running = true;

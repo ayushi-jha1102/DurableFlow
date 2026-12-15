@@ -42,6 +42,7 @@
         <checkstyle.version>3.5.0</checkstyle.version>
         <resilience4j.version>2.2.0</resilience4j.version>
         <json-schema-validator.version>1.5.2</json-schema-validator.version>
+        <opentelemetry.version>1.40.0</opentelemetry.version>
     </properties>
 
     <dependencyManagement>
@@ -130,6 +131,13 @@
                 <groupId>com.networknt</groupId>
                 <artifactId>json-schema-validator</artifactId>
                 <version>${json-schema-validator.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-bom</artifactId>
+                <version>${opentelemetry.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
         </dependencies>
     </dependencyManagement>

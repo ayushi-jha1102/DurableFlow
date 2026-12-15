@@ -20,6 +20,8 @@ import io.durableflow.engine.taskqueue.QueuedTask;
 import io.durableflow.engine.taskqueue.TaskQueue;
 import io.durableflow.engine.timer.DurableTimer;
 import io.durableflow.engine.timer.TimerRepository;
+import io.durableflow.engine.tracing.DurableFlowTracing;
+import io.opentelemetry.api.trace.SpanKind;
 import io.durableflow.model.definition.WorkflowDefinition;
 import io.durableflow.model.event.ActivityCompleted;
 import io.durableflow.model.event.ActivityFailed;
@@ -59,6 +61,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -167,49 +170,56 @@ public class OrchestrationService {
         String ns = normalizeNamespace(namespace);
         JsonNode normalizedInput = input != null ? input : NullNode.getInstance();
 
-        return transactionTemplate.execute(status -> {
-            jdbcClient.sql("INSERT INTO namespaces (name) VALUES (:ns) ON CONFLICT DO NOTHING")
-                    .param("ns", ns)
-                    .update();
-            WorkflowDefinition definition = (version != null
-                    ? definitionRepository.findByNameAndVersion(ns, definitionName, version)
-                    : definitionRepository.findLatest(ns, definitionName))
-                    .orElseThrow(() -> new NotFoundException("Workflow definition not found: " + definitionName));
+        return DurableFlowTracing.inSpan(
+                "io.durableflow.engine",
+                "durableflow.workflow.start",
+                SpanKind.SERVER,
+                Map.of("durableflow.namespace", ns, "durableflow.definition.name", definitionName),
+                () -> transactionTemplate.execute(status -> {
+                    jdbcClient.sql("INSERT INTO namespaces (name) VALUES (:ns) ON CONFLICT DO NOTHING")
+                            .param("ns", ns)
+                            .update();
+                    WorkflowDefinition definition = (version != null
+                            ? definitionRepository.findByNameAndVersion(ns, definitionName, version)
+                            : definitionRepository.findLatest(ns, definitionName))
+                            .orElseThrow(() -> new NotFoundException(
+                                    "Workflow definition not found: " + definitionName));
 
-            UUID executionId = UUID.randomUUID();
-            jdbcClient.sql("""
-                            INSERT INTO executions (
-                                id, namespace, definition_name, definition_version, status, input,
-                                parent_execution_id, parent_activity_id
-                            )
-                            VALUES (:id, :namespace, :defName, :defVersion, 'RUNNING', CAST(:input AS jsonb),
-                                    :parentExecutionId, :parentActivityId)
-                            """)
-                    .param("id", executionId)
-                    .param("namespace", ns)
-                    .param("defName", definition.name())
-                    .param("defVersion", definition.version())
-                    .param("input", toJson(normalizedInput))
-                    .param("parentExecutionId", parentExecutionId)
-                    .param("parentActivityId", parentActivityId)
-                    .update();
+                    UUID executionId = UUID.randomUUID();
+                    jdbcClient.sql("""
+                                    INSERT INTO executions (
+                                        id, namespace, definition_name, definition_version, status, input,
+                                        parent_execution_id, parent_activity_id
+                                    )
+                                    VALUES (:id, :namespace, :defName, :defVersion, 'RUNNING', CAST(:input AS jsonb),
+                                            :parentExecutionId, :parentActivityId)
+                                    """)
+                            .param("id", executionId)
+                            .param("namespace", ns)
+                            .param("defName", definition.name())
+                            .param("defVersion", definition.version())
+                            .param("input", toJson(normalizedInput))
+                            .param("parentExecutionId", parentExecutionId)
+                            .param("parentActivityId", parentActivityId)
+                            .update();
 
-            executionsStartedCounter.increment();
+                    executionsStartedCounter.increment();
 
-            WorkflowStarted started = new WorkflowStarted(normalizedInput);
-            List<Command> commands = Decider.decide(definition, List.of(started));
+                    WorkflowStarted started = new WorkflowStarted(normalizedInput);
+                    List<Command> commands = Decider.decide(definition, List.of(started));
 
-            List<HistoryEvent> eventsToAppend = new ArrayList<>();
-            eventsToAppend.add(started);
-            applyCommands(ns, executionId, parentExecutionId, parentActivityId, commands, eventsToAppend);
+                    List<HistoryEvent> eventsToAppend = new ArrayList<>();
+                    eventsToAppend.add(started);
+                    applyCommands(ns, executionId, parentExecutionId, parentActivityId, commands, eventsToAppend);
 
-            eventStore.append(executionId, 0L, eventsToAppend);
-            log.info("Started execution {} (ns={}) for workflow {} v{}",
-                    executionId, ns, definition.name(), definition.version());
+                    eventStore.append(executionId, 0L, eventsToAppend);
+                    log.info("Started execution {} (ns={}) for workflow {} v{}",
+                            executionId, ns, definition.name(), definition.version());
 
-            return getExecution(executionId)
-                    .orElseThrow(() -> new IllegalStateException("Execution missing right after creation: " + executionId));
-        });
+                    return getExecution(executionId)
+                            .orElseThrow(() -> new IllegalStateException(
+                                    "Execution missing right after creation: " + executionId));
+                }));
     }
 
     /**
@@ -230,11 +240,22 @@ public class OrchestrationService {
     public void onActivityCompleted(UUID taskId, JsonNode result) {
         QueuedTask task = taskQueue.findById(taskId)
                 .orElseThrow(() -> new NotFoundException("Task not found: " + taskId));
-        taskQueue.complete(taskId);
-
-        JsonNode normalizedResult = result != null ? result : NullNode.getInstance();
-        advanceExecution(task.executionId(), List.of(
-                new ActivityCompleted(task.activityId(), task.attempt(), normalizedResult)));
+        DurableFlowTracing.inSpan(
+                "io.durableflow.engine",
+                "durableflow.activity.completed",
+                SpanKind.INTERNAL,
+                Map.of(
+                        "durableflow.execution.id", task.executionId().toString(),
+                        "durableflow.activity.id", task.activityId(),
+                        "durableflow.activity.type", task.activityType()
+                ),
+                () -> {
+                    taskQueue.complete(taskId);
+                    JsonNode normalizedResult = result != null ? result : NullNode.getInstance();
+                    advanceExecution(task.executionId(), List.of(
+                            new ActivityCompleted(task.activityId(), task.attempt(), normalizedResult)));
+                    return null;
+                });
     }
 
     /**
@@ -309,11 +330,19 @@ public class OrchestrationService {
         if (signalName == null || signalName.isBlank()) {
             throw new IllegalArgumentException("signalName must not be blank");
         }
-        WorkflowExecution execution = getExecution(executionId)
-                .orElseThrow(() -> new NotFoundException("Execution not found: " + executionId));
-        JsonNode normalizedPayload = payload != null ? payload : NullNode.getInstance();
-        signalRepository.record(execution.namespace(), executionId, signalName, normalizedPayload);
-        advanceExecution(executionId, List.of(new SignalReceived(signalName, normalizedPayload)));
+        DurableFlowTracing.inSpan(
+                "io.durableflow.engine",
+                "durableflow.signal.send",
+                SpanKind.INTERNAL,
+                Map.of("durableflow.execution.id", executionId.toString(), "durableflow.signal.name", signalName),
+                () -> {
+                    WorkflowExecution execution = getExecution(executionId)
+                            .orElseThrow(() -> new NotFoundException("Execution not found: " + executionId));
+                    JsonNode normalizedPayload = payload != null ? payload : NullNode.getInstance();
+                    signalRepository.record(execution.namespace(), executionId, signalName, normalizedPayload);
+                    advanceExecution(executionId, List.of(new SignalReceived(signalName, normalizedPayload)));
+                    return null;
+                });
     }
 
     /**

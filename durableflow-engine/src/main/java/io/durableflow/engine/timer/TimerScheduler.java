@@ -1,12 +1,15 @@
 package io.durableflow.engine.timer;
 
 import io.durableflow.engine.orchestrator.OrchestrationService;
+import io.durableflow.engine.tracing.DurableFlowTracing;
+import io.opentelemetry.api.trace.SpanKind;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -43,7 +46,19 @@ public class TimerScheduler {
     public int pollAndFireTimers() {
         List<DurableTimer> due = timerRepository.claimDueTimers(BATCH_SIZE);
         for (DurableTimer timer : due) {
-            orchestrationService.onTimerFired(timer.executionId(), timer.activityId(), timer.timerId());
+            DurableFlowTracing.inSpan(
+                    "io.durableflow.engine",
+                    "durableflow.timer.fire",
+                    SpanKind.INTERNAL,
+                    Map.of(
+                            "durableflow.execution.id", timer.executionId().toString(),
+                            "durableflow.activity.id", timer.activityId(),
+                            "durableflow.timer.id", timer.timerId().toString()
+                    ),
+                    () -> {
+                        orchestrationService.onTimerFired(timer.executionId(), timer.activityId(), timer.timerId());
+                        return null;
+                    });
         }
         return due.size();
     }

@@ -17,11 +17,24 @@ import io.grpc.ManagedChannelBuilder;
 import io.grpc.Metadata;
 import io.grpc.StatusRuntimeException;
 import io.grpc.stub.MetadataUtils;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
+import io.opentelemetry.context.propagation.TextMapGetter;
+import io.opentelemetry.context.propagation.TextMapSetter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -39,6 +52,25 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class WorkerRunner implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(WorkerRunner.class);
+    private static final String TRACEPARENT_HEADER = "traceparent";
+    private static final Metadata.Key<String> TRACEPARENT_METADATA_KEY =
+            Metadata.Key.of(TRACEPARENT_HEADER, Metadata.ASCII_STRING_MARSHALLER);
+    private static final TextMapGetter<Map<String, String>> MAP_GETTER = new TextMapGetter<>() {
+        @Override
+        public Iterable<String> keys(Map<String, String> carrier) {
+            return carrier != null ? carrier.keySet() : List.of();
+        }
+
+        @Override
+        public String get(Map<String, String> carrier, String key) {
+            return carrier != null ? carrier.get(key) : null;
+        }
+    };
+    private static final TextMapSetter<Map<String, String>> MAP_SETTER = (carrier, key, value) -> {
+        if (carrier != null && key != null && value != null) {
+            carrier.put(key, value);
+        }
+    };
 
     private final String workerId;
     private final String namespace;
@@ -48,6 +80,7 @@ public final class WorkerRunner implements AutoCloseable {
     private final ManagedChannel channel;
     private final WorkerServiceGrpc.WorkerServiceBlockingStub stub;
     private final ObjectMapper objectMapper;
+    private final Tracer tracer;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final List<Thread> pollerThreads = new ArrayList<>();
     private ExecutorService executor;
@@ -60,6 +93,8 @@ public final class WorkerRunner implements AutoCloseable {
         this.concurrency = builder.concurrency;
         this.heartbeatIntervalMs = builder.heartbeatIntervalMs;
         this.objectMapper = builder.objectMapper != null ? builder.objectMapper : createDefaultMapper();
+        OpenTelemetry otel = builder.openTelemetry != null ? builder.openTelemetry : GlobalOpenTelemetry.get();
+        this.tracer = otel.getTracer("io.durableflow.worker");
         this.channel = ManagedChannelBuilder.forAddress(builder.host, builder.port)
                 .usePlaintext()
                 .build();
@@ -157,7 +192,17 @@ public final class WorkerRunner implements AutoCloseable {
             );
         }
 
-        try {
+        Context parentContext = extractTraceContext(task.getTraceparent());
+        Span span = tracer.spanBuilder("durableflow.activity.execute")
+                .setParent(parentContext)
+                .setSpanKind(SpanKind.CONSUMER)
+                .setAttribute("durableflow.execution.id", task.getExecutionId())
+                .setAttribute("durableflow.activity.id", task.getActivityId())
+                .setAttribute("durableflow.activity.type", activityType)
+                .setAttribute("durableflow.attempt", task.getAttempt())
+                .startSpan();
+
+        try (Scope ignored = span.makeCurrent()) {
             JsonNode inputNode = parseInput(task.getInput());
             ActivityContext ctx = new ActivityContext(
                     UUID.fromString(task.getExecutionId()),
@@ -168,21 +213,51 @@ public final class WorkerRunner implements AutoCloseable {
             );
             Object result = handler.execute(ctx);
             String resultJson = serializeResult(result);
-            stub.completeTask(CompleteTaskRequest.newBuilder()
+            stubWithTrace(Context.current()).completeTask(CompleteTaskRequest.newBuilder()
                     .setTaskId(taskId)
                     .setResult(resultJson)
                     .build());
         } catch (NonRetryableException e) {
+            span.recordException(e);
+            span.setStatus(StatusCode.ERROR, e.getMessage() != null ? e.getMessage() : "NonRetryableException");
             log.warn("Non-retryable failure for task {} ({}): {}", taskId, activityType, e.getMessage());
             reportFailure(taskId, e.getMessage(), false);
         } catch (Exception e) {
+            span.recordException(e);
+            span.setStatus(StatusCode.ERROR, e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
             log.warn("Retryable failure for task {} ({}): {}", taskId, activityType, e.getMessage());
             reportFailure(taskId, e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(), true);
         } finally {
+            span.end();
             if (heartbeatFuture != null) {
                 heartbeatFuture.cancel(false);
             }
         }
+    }
+
+    static Context extractTraceContext(String traceparent) {
+        if (traceparent == null || traceparent.isBlank()) {
+            return Context.current();
+        }
+        return W3CTraceContextPropagator.getInstance().extract(
+                Context.root(), Map.of(TRACEPARENT_HEADER, traceparent.trim()), MAP_GETTER);
+    }
+
+    static String injectTraceContext(Context context) {
+        Map<String, String> carrier = new HashMap<>(2);
+        W3CTraceContextPropagator.getInstance().inject(
+                context != null ? context : Context.current(), carrier, MAP_SETTER);
+        return carrier.getOrDefault(TRACEPARENT_HEADER, "");
+    }
+
+    private WorkerServiceGrpc.WorkerServiceBlockingStub stubWithTrace(Context context) {
+        String traceparent = injectTraceContext(context);
+        if (traceparent.isBlank()) {
+            return stub;
+        }
+        Metadata headers = new Metadata();
+        headers.put(TRACEPARENT_METADATA_KEY, traceparent);
+        return stub.withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers));
     }
 
     private void sendHeartbeat(String taskId) {
@@ -198,7 +273,7 @@ public final class WorkerRunner implements AutoCloseable {
 
     private void reportFailure(String taskId, String error, boolean retryable) {
         try {
-            stub.failTask(FailTaskRequest.newBuilder()
+            stubWithTrace(Context.current()).failTask(FailTaskRequest.newBuilder()
                     .setTaskId(taskId)
                     .setError(error != null ? error : "unknown error")
                     .setRetryable(retryable)
@@ -304,6 +379,7 @@ public final class WorkerRunner implements AutoCloseable {
         private long heartbeatIntervalMs = 10_000L;
         private ActivityRegistry registry;
         private ObjectMapper objectMapper;
+        private OpenTelemetry openTelemetry;
 
         public Builder host(String host) {
             this.host = host;
@@ -353,6 +429,11 @@ public final class WorkerRunner implements AutoCloseable {
 
         public Builder objectMapper(ObjectMapper objectMapper) {
             this.objectMapper = objectMapper;
+            return this;
+        }
+
+        public Builder openTelemetry(OpenTelemetry openTelemetry) {
+            this.openTelemetry = openTelemetry;
             return this;
         }
 

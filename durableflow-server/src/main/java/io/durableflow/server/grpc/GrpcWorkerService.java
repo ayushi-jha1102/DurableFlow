@@ -8,6 +8,7 @@ import io.durableflow.engine.orchestrator.NotFoundException;
 import io.durableflow.engine.orchestrator.OrchestrationService;
 import io.durableflow.engine.taskqueue.QueuedTask;
 import io.durableflow.engine.taskqueue.TaskQueue;
+import io.durableflow.engine.tracing.DurableFlowTracing;
 import io.durableflow.proto.worker.v1.CompleteTaskRequest;
 import io.durableflow.proto.worker.v1.CompleteTaskResponse;
 import io.durableflow.proto.worker.v1.FailTaskRequest;
@@ -23,6 +24,9 @@ import io.durableflow.server.security.WorkerApiKeyInterceptor;
 import io.grpc.Context;
 import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.context.Scope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -96,11 +100,25 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
                         namespace, activityTypes, workerId, TaskQueue.DEFAULT_LEASE_DURATION);
                 if (claimed.isPresent()) {
                     QueuedTask task = claimed.get();
-                    orchestrationService.onActivityStarted(
-                            task.executionId(), task.activityId(), task.attempt(), workerId);
-                    responseObserver.onNext(toProto(task));
-                    responseObserver.onCompleted();
-                    return;
+                    Span dispatchSpan = DurableFlowTracing.tracer("io.durableflow.server.grpc")
+                            .spanBuilder("durableflow.task.dispatch")
+                            .setSpanKind(SpanKind.PRODUCER)
+                            .setAttribute("durableflow.execution.id", task.executionId().toString())
+                            .setAttribute("durableflow.activity.id", task.activityId())
+                            .setAttribute("durableflow.activity.type", task.activityType())
+                            .setAttribute("durableflow.worker.id", workerId)
+                            .startSpan();
+                    try (Scope ignored = dispatchSpan.makeCurrent()) {
+                        String traceparent = DurableFlowTracing.injectTraceparent(
+                                io.opentelemetry.context.Context.current());
+                        orchestrationService.onActivityStarted(
+                                task.executionId(), task.activityId(), task.attempt(), workerId);
+                        responseObserver.onNext(toProto(task, traceparent));
+                        responseObserver.onCompleted();
+                        return;
+                    } finally {
+                        dispatchSpan.end();
+                    }
                 }
                 if (System.nanoTime() >= deadlineNanos) {
                     break;
@@ -197,7 +215,7 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
         }
     }
 
-    private Task toProto(QueuedTask task) {
+    private Task toProto(QueuedTask task, String traceparent) {
         try {
             String inputJson = objectMapper.writeValueAsString(
                     task.input() != null ? task.input() : NullNode.getInstance());
@@ -208,6 +226,7 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
                     .setActivityType(task.activityType())
                     .setAttempt(task.attempt())
                     .setInput(inputJson)
+                    .setTraceparent(traceparent != null ? traceparent : "")
                     .build();
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Failed to serialize task input", e);

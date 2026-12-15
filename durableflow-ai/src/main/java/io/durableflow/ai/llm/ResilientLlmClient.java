@@ -1,15 +1,18 @@
 package io.durableflow.ai.llm;
 
 import io.durableflow.ai.config.AiProperties;
+import io.durableflow.engine.tracing.DurableFlowTracing;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import io.opentelemetry.api.trace.SpanKind;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
@@ -87,7 +90,12 @@ public final class ResilientLlmClient implements LlmClient {
 
         long startNanos = System.nanoTime();
         try {
-            LlmResponse response = circuitBreaker.executeSupplier(() -> executeWithRetries(boundedRequest));
+            LlmResponse response = DurableFlowTracing.inSpan(
+                    "io.durableflow.ai",
+                    "durableflow.ai.llm_call",
+                    SpanKind.CLIENT,
+                    Map.of("ai.provider", providerName(), "durableflow.namespace", namespace),
+                    () -> circuitBreaker.executeSupplier(() -> executeWithRetries(boundedRequest)));
             long elapsedNanos = System.nanoTime() - startNanos;
             recordSuccess(response, elapsedNanos);
             return response;

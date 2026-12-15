@@ -27,6 +27,7 @@ message Task {
   string activity_type = 4;
   int32 attempt = 5;
   string input = 6;
+  string traceparent = 7;
 }
 
 message CompleteTaskRequest {

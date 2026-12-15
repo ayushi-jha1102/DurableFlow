@@ -37,6 +37,9 @@ durableflow:
       - http://localhost:3000
   prometheus:
     url: ${DURABLEFLOW_PROMETHEUS_URL:}
+  tracing:
+    enabled: ${DURABLEFLOW_TRACING_ENABLED:true}
+    otlp-endpoint: ${DURABLEFLOW_OTEL_ENDPOINT:}
 
 logging:
   level:

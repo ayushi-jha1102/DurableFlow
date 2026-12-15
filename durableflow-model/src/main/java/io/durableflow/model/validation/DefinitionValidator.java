@@ -77,10 +77,27 @@ public final class DefinitionValidator {
                 byId.put(activity.id(), activity);
             }
 
-            if (activity.type() == null || activity.type().isBlank()) {
-                errors.add("Activity '" + safeId(activity) + "' must have a non-blank type");
-            } else if (!registeredActivityTypes.contains(activity.type())) {
-                errors.add("Activity '" + safeId(activity) + "' references unregistered type '" + activity.type() + "'");
+            if (activity.isWorkerActivity()) {
+                if (activity.type() == null || activity.type().isBlank()) {
+                    errors.add("Activity '" + safeId(activity) + "' must have a non-blank type");
+                } else if (!registeredActivityTypes.contains(activity.type())) {
+                    errors.add("Activity '" + safeId(activity) + "' references unregistered type '" + activity.type() + "'");
+                }
+            } else if (activity.isTimerActivity()) {
+                if (activity.delaySeconds() == null || activity.delaySeconds() < 0) {
+                    errors.add("Timer activity '" + safeId(activity) + "' must specify delaySeconds >= 0");
+                }
+            } else if (activity.isChildWorkflowActivity()) {
+                if (activity.childWorkflow().name() == null || activity.childWorkflow().name().isBlank()) {
+                    errors.add("Child workflow activity '" + safeId(activity) + "' must specify a non-blank name");
+                }
+                if (activity.childWorkflow().version() != null && activity.childWorkflow().version() < 1) {
+                    errors.add("Child workflow activity '" + safeId(activity) + "' version must be >= 1");
+                }
+            }
+
+            if (activity.delaySeconds() != null && activity.delaySeconds() < 0) {
+                errors.add("Activity '" + safeId(activity) + "' delaySeconds must not be negative");
             }
 
             validateRetryPolicy(activity, errors);

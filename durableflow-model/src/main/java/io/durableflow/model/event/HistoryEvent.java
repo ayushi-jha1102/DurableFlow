@@ -2,7 +2,6 @@ package io.durableflow.model.event;
 
 /**
  * Marker sealed interface for all immutable workflow history events.
- * Phase 2 will add timer and signal event subtypes to this hierarchy.
  */
 public sealed interface HistoryEvent permits
         WorkflowStarted,
@@ -12,7 +11,18 @@ public sealed interface HistoryEvent permits
         ActivityFailed,
         ActivitySkipped,
         WorkflowCompleted,
-        WorkflowFailed {
+        WorkflowFailed,
+        WorkflowCancelled,
+        TimerScheduled,
+        TimerFired,
+        TimerCancelled,
+        SignalReceived,
+        SignalConsumed,
+        ChildWorkflowStarted,
+        ChildWorkflowCompleted,
+        ChildWorkflowFailed,
+        ActivityTimedOut,
+        ActivityReclaimed {
 
     /**
      * Returns the canonical string discriminator stored in {@code history_events.event_type}.

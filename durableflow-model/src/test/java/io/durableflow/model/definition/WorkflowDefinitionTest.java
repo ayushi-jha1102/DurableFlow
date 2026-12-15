@@ -30,4 +30,21 @@ class WorkflowDefinitionTest {
         assertThat(restored.findActivity("charge")).isPresent();
         assertThat(restored.findActivity("missing")).isEmpty();
     }
+
+    @Test
+    void jsonRoundTripPreservesTimerSignalAndChildWorkflowFields() throws Exception {
+        WorkflowDefinition def = WorkflowDefinition.builder("phase2")
+                .activity("t", "TIMER", a -> a.delaySeconds(3))
+                .activity("s", "SIGNAL", a -> a.dependsOn("t").waitForSignal("approved"))
+                .activity("c", "CHILD_WORKFLOW", a -> a.dependsOn("s").childWorkflow("order-fulfilment", 1))
+                .build();
+
+        String json = objectMapper.writeValueAsString(def);
+        WorkflowDefinition restored = objectMapper.readValue(json, WorkflowDefinition.class);
+
+        assertThat(restored).isEqualTo(def);
+        assertThat(restored.findActivity("t").orElseThrow().isTimerActivity()).isTrue();
+        assertThat(restored.findActivity("s").orElseThrow().isSignalWaitActivity()).isTrue();
+        assertThat(restored.findActivity("c").orElseThrow().isChildWorkflowActivity()).isTrue();
+    }
 }

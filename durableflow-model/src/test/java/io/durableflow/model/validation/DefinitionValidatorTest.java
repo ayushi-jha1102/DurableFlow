@@ -124,4 +124,28 @@ class DefinitionValidatorTest {
         assertThat(emptyResult.valid()).isFalse();
         assertThat(emptyResult.errors()).anyMatch(e -> e.contains("at least one activity"));
     }
+
+    @Test
+    void validatesTimerSignalAndChildWorkflowWithoutWorkerRegistration() {
+        WorkflowDefinition def = WorkflowDefinition.builder("approval-flow")
+                .activity("wait-timer", "TIMER", a -> a.delaySeconds(5))
+                .activity("wait-signal", "SIGNAL", a -> a.dependsOn("wait-timer").waitForSignal("approved"))
+                .activity("run-child", "CHILD_WORKFLOW", a -> a.dependsOn("wait-signal").childWorkflow("order-fulfilment", 1))
+                .build();
+
+        ValidationResult result = validator.validate(def, Set.of());
+        assertThat(result.valid()).isTrue();
+    }
+
+    @Test
+    void rejectsInvalidTimerAndChildWorkflowFields() {
+        WorkflowDefinition def = WorkflowDefinition.builder("bad-phase2")
+                .activity("bad-timer", "TIMER", a -> a.delaySeconds(-1))
+                .activity("bad-child", "CHILD_WORKFLOW", a -> a.childWorkflow("", 0))
+                .build();
+
+        ValidationResult result = validator.validate(def, Set.of());
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors()).hasSizeGreaterThanOrEqualTo(3);
+    }
 }

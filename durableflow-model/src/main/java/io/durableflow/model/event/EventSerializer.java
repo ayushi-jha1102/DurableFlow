@@ -13,15 +13,26 @@ import java.util.Objects;
  */
 public final class EventSerializer {
 
-    private static final Map<String, Class<? extends HistoryEvent>> TYPE_MAP = Map.of(
-            WorkflowStarted.TYPE, WorkflowStarted.class,
-            ActivityScheduled.TYPE, ActivityScheduled.class,
-            ActivityStarted.TYPE, ActivityStarted.class,
-            ActivityCompleted.TYPE, ActivityCompleted.class,
-            ActivityFailed.TYPE, ActivityFailed.class,
-            ActivitySkipped.TYPE, ActivitySkipped.class,
-            WorkflowCompleted.TYPE, WorkflowCompleted.class,
-            WorkflowFailed.TYPE, WorkflowFailed.class
+    private static final Map<String, Class<? extends HistoryEvent>> TYPE_MAP = Map.ofEntries(
+            Map.entry(WorkflowStarted.TYPE, WorkflowStarted.class),
+            Map.entry(ActivityScheduled.TYPE, ActivityScheduled.class),
+            Map.entry(ActivityStarted.TYPE, ActivityStarted.class),
+            Map.entry(ActivityCompleted.TYPE, ActivityCompleted.class),
+            Map.entry(ActivityFailed.TYPE, ActivityFailed.class),
+            Map.entry(ActivitySkipped.TYPE, ActivitySkipped.class),
+            Map.entry(WorkflowCompleted.TYPE, WorkflowCompleted.class),
+            Map.entry(WorkflowFailed.TYPE, WorkflowFailed.class),
+            Map.entry(WorkflowCancelled.TYPE, WorkflowCancelled.class),
+            Map.entry(TimerScheduled.TYPE, TimerScheduled.class),
+            Map.entry(TimerFired.TYPE, TimerFired.class),
+            Map.entry(TimerCancelled.TYPE, TimerCancelled.class),
+            Map.entry(SignalReceived.TYPE, SignalReceived.class),
+            Map.entry(SignalConsumed.TYPE, SignalConsumed.class),
+            Map.entry(ChildWorkflowStarted.TYPE, ChildWorkflowStarted.class),
+            Map.entry(ChildWorkflowCompleted.TYPE, ChildWorkflowCompleted.class),
+            Map.entry(ChildWorkflowFailed.TYPE, ChildWorkflowFailed.class),
+            Map.entry(ActivityTimedOut.TYPE, ActivityTimedOut.class),
+            Map.entry(ActivityReclaimed.TYPE, ActivityReclaimed.class)
     );
 
     private final ObjectMapper objectMapper;

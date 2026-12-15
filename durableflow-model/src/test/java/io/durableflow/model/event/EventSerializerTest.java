@@ -29,7 +29,18 @@ class EventSerializerTest {
                 new ActivityFailed("charge", 1, "timeout", true),
                 new ActivitySkipped("notify"),
                 new WorkflowCompleted(result),
-                new WorkflowFailed("payment declined")
+                new WorkflowFailed("payment declined"),
+                new WorkflowCancelled("user requested"),
+                new TimerScheduled("wait", UUID.randomUUID(), Instant.parse("2026-12-15T12:00:00Z")),
+                new TimerFired("wait", UUID.randomUUID()),
+                new TimerCancelled("wait", UUID.randomUUID()),
+                new SignalReceived("manager_approved", result),
+                new SignalConsumed("approval", "manager_approved", result),
+                new ChildWorkflowStarted("child", UUID.randomUUID(), "sub-flow", 1),
+                new ChildWorkflowCompleted("child", UUID.randomUUID(), result),
+                new ChildWorkflowFailed("child", UUID.randomUUID(), "child boom"),
+                new ActivityTimedOut("charge", 1, "lease expired"),
+                new ActivityReclaimed("charge", 1, "dead-worker")
         );
 
         for (HistoryEvent event : events) {

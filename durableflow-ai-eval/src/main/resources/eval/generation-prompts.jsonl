@@ -1,0 +1,200 @@
+{"id":"sc-01","category":"simple-chain","prompt":"Validate order input, reserve stock, charge payment, ship order, then notify customer."}
+{"id":"sc-02","category":"simple-chain","prompt":"Validate onboarding request, provision account, then send welcome notification to customer."}
+{"id":"sc-03","category":"simple-chain","prompt":"Extract daily sales data, transform data into normalized schema, then load warehouse."}
+{"id":"sc-04","category":"simple-chain","prompt":"Validate refund request, refund payment with 3 retries, then notify customer."}
+{"id":"sc-05","category":"simple-chain","prompt":"Validate input, generate compliance report, then write audit log."}
+{"id":"sc-06","category":"simple-chain","prompt":"Reserve stock for SKU, charge payment, generate invoice report, and notify customer."}
+{"id":"sc-07","category":"simple-chain","prompt":"Extract CRM records, transform data, load warehouse, and generate summary report."}
+{"id":"sc-08","category":"simple-chain","prompt":"Validate customer signup, provision account, record audit log, and notify customer."}
+{"id":"sc-09","category":"simple-chain","prompt":"Reserve stock, charge payment, ship order, and record audit log."}
+{"id":"sc-10","category":"simple-chain","prompt":"Extract billing events, transform data, generate report, and notify customer."}
+{"id":"sc-11","category":"simple-chain","prompt":"Validate input, reserve stock, charge payment with 2 retries, then ship order."}
+{"id":"sc-12","category":"simple-chain","prompt":"Provision tenant account, generate onboarding report, and record audit log."}
+{"id":"sc-13","category":"simple-chain","prompt":"Validate return request, refund payment, update audit log, and notify customer."}
+{"id":"sc-14","category":"simple-chain","prompt":"Extract inventory snapshot, transform data, load warehouse, and audit log."}
+{"id":"sc-15","category":"simple-chain","prompt":"Validate checkout payload, reserve stock, then charge payment."}
+{"id":"sc-16","category":"simple-chain","prompt":"Charge payment, ship order with 3 retries, then notify customer."}
+{"id":"sc-17","category":"simple-chain","prompt":"Extract support tickets, transform data, and load warehouse."}
+{"id":"sc-18","category":"simple-chain","prompt":"Validate input, provision account, and notify customer."}
+{"id":"sc-19","category":"simple-chain","prompt":"Reserve stock, ship order, and generate delivery report."}
+{"id":"sc-20","category":"simple-chain","prompt":"Validate invoice, charge payment, generate report, and notify customer."}
+{"id":"sc-21","category":"simple-chain","prompt":"Extract clickstream logs, transform data, load warehouse, and generate report."}
+{"id":"sc-22","category":"simple-chain","prompt":"Validate claim, refund payment, and record audit log."}
+{"id":"sc-23","category":"simple-chain","prompt":"Provision account, reserve stock for welcome kit, ship order, and notify customer."}
+{"id":"sc-24","category":"simple-chain","prompt":"Validate input, extract data, transform data, and load warehouse."}
+{"id":"sc-25","category":"simple-chain","prompt":"Reserve stock with 3 retries, charge payment, then ship order."}
+{"id":"sc-26","category":"simple-chain","prompt":"Generate monthly report, record audit log, and notify customer."}
+{"id":"sc-27","category":"simple-chain","prompt":"Validate input, charge payment, and record audit log."}
+{"id":"sc-28","category":"simple-chain","prompt":"Extract partner feed, transform data, load warehouse, and notify customer."}
+{"id":"sc-29","category":"simple-chain","prompt":"Provision account, record audit log, and generate compliance report."}
+{"id":"sc-30","category":"simple-chain","prompt":"Validate order, reserve stock, charge payment, ship order, audit log, and notify customer."}
+{"id":"sc-31","category":"simple-chain","prompt":"Extract ERP orders, transform data, and generate reconciliation report."}
+{"id":"sc-32","category":"simple-chain","prompt":"Validate input, refund payment, generate refund receipt report, and notify customer."}
+{"id":"sc-33","category":"simple-chain","prompt":"Reserve stock, generate packing slip report, then ship order."}
+{"id":"sc-34","category":"simple-chain","prompt":"Validate input, provision account, and generate credentials report."}
+{"id":"sc-35","category":"simple-chain","prompt":"Charge payment, record audit log, and notify customer."}
+{"id":"sc-36","category":"simple-chain","prompt":"Extract warehouse metrics, transform data, load warehouse, and audit log."}
+{"id":"sc-37","category":"simple-chain","prompt":"Validate shipment, ship order, and notify customer."}
+{"id":"sc-38","category":"simple-chain","prompt":"Reserve stock, charge payment, and refund payment if needed sequentially."}
+{"id":"sc-39","category":"simple-chain","prompt":"Extract audit events, generate report, and notify customer."}
+{"id":"sc-40","category":"simple-chain","prompt":"Validate input, reserve stock, ship order, and notify customer."}
+{"id":"pf-01","category":"parallel-fan-out","prompt":"Validate input, then extract data from 3 sources in parallel, then transform data, then load warehouse."}
+{"id":"pf-02","category":"parallel-fan-out","prompt":"After reserve stock completes, run charge payment and generate report in parallel, then notify customer."}
+{"id":"pf-03","category":"parallel-fan-out","prompt":"Validate onboarding input, then provision account, generate report, and audit log in parallel, then notify customer."}
+{"id":"pf-04","category":"parallel-fan-out","prompt":"Extract data from 5 regions concurrently, then merge in transform data and load warehouse."}
+{"id":"pf-05","category":"parallel-fan-out","prompt":"Charge payment first, then ship order, notify customer, and audit log all in parallel."}
+{"id":"pf-06","category":"parallel-fan-out","prompt":"Validate input, then run 4 parallel extract data steps followed by load warehouse."}
+{"id":"pf-07","category":"parallel-fan-out","prompt":"Refund payment, then in parallel notify customer, generate report, and write audit log."}
+{"id":"pf-08","category":"parallel-fan-out","prompt":"Provision account and reserve stock in parallel, then ship order and notify customer."}
+{"id":"pf-09","category":"parallel-fan-out","prompt":"Extract orders and extract inventory in parallel, transform data, then load warehouse."}
+{"id":"pf-10","category":"parallel-fan-out","prompt":"Validate input, fan out to 3 parallel generate report tasks, then notify customer."}
+{"id":"pf-11","category":"parallel-fan-out","prompt":"Reserve stock and validate input in parallel, then charge payment and ship order."}
+{"id":"pf-12","category":"parallel-fan-out","prompt":"Run 6 parallel extract data tasks, transform data, load warehouse, and audit log."}
+{"id":"pf-13","category":"parallel-fan-out","prompt":"Ship order, then notify customer and record audit log in parallel."}
+{"id":"pf-14","category":"parallel-fan-out","prompt":"Validate input, then run reserve stock and provision account concurrently, then notify customer."}
+{"id":"pf-15","category":"parallel-fan-out","prompt":"Extract billing, extract usage, and extract tax in parallel, then transform data and generate report."}
+{"id":"pf-16","category":"parallel-fan-out","prompt":"Charge payment, then generate invoice report and ship order in parallel, then notify customer."}
+{"id":"pf-17","category":"parallel-fan-out","prompt":"Validate input, run 4 parallel transform data tasks, then load warehouse."}
+{"id":"pf-18","category":"parallel-fan-out","prompt":"Provision account, then run audit log and notify customer in parallel."}
+{"id":"pf-19","category":"parallel-fan-out","prompt":"Reserve stock, charge payment, then fan out ship order and generate report in parallel."}
+{"id":"pf-20","category":"parallel-fan-out","prompt":"Extract 2 datasets in parallel, transform both in parallel, then load warehouse."}
+{"id":"pf-21","category":"parallel-fan-out","prompt":"Validate input, then run 3 parallel notify customer tasks for different channels."}
+{"id":"pf-22","category":"parallel-fan-out","prompt":"Refund payment and reserve stock release in parallel, then notify customer and audit log."}
+{"id":"pf-23","category":"parallel-fan-out","prompt":"Extract metrics, then generate report and load warehouse in parallel."}
+{"id":"pf-24","category":"parallel-fan-out","prompt":"Validate input, then run 5 parallel audit log steps, then generate report."}
+{"id":"pf-25","category":"parallel-fan-out","prompt":"Charge payment, then ship order and audit log in parallel, then notify customer."}
+{"id":"pf-26","category":"parallel-fan-out","prompt":"Extract 3 feeds concurrently, transform data, then load warehouse and notify customer in parallel."}
+{"id":"pf-27","category":"parallel-fan-out","prompt":"Provision account and generate welcome report in parallel after validate input."}
+{"id":"pf-28","category":"parallel-fan-out","prompt":"Reserve stock for 3 items in parallel, then charge payment and ship order."}
+{"id":"pf-29","category":"parallel-fan-out","prompt":"Validate input, fan out to 4 parallel validate input subchecks, then provision account."}
+{"id":"pf-30","category":"parallel-fan-out","prompt":"Extract data, then transform data for US and EU in parallel, then load warehouse."}
+{"id":"pf-31","category":"parallel-fan-out","prompt":"Charge payment, then refund payment? No: charge payment, then ship order, generate report, and audit log in parallel."}
+{"id":"pf-32","category":"parallel-fan-out","prompt":"Validate input, run 3 parallel extract data jobs, then generate report."}
+{"id":"pf-33","category":"parallel-fan-out","prompt":"Provision account, then reserve stock and notify customer in parallel."}
+{"id":"pf-34","category":"parallel-fan-out","prompt":"Extract logs, transform data, then load warehouse and generate report in parallel."}
+{"id":"pf-35","category":"parallel-fan-out","prompt":"Validate input, then charge payment and reserve stock in parallel, then ship order."}
+{"id":"pf-36","category":"parallel-fan-out","prompt":"Ship order, then generate report and notify customer in parallel, then audit log."}
+{"id":"pf-37","category":"parallel-fan-out","prompt":"Extract 4 tables in parallel, transform data, then load warehouse."}
+{"id":"pf-38","category":"parallel-fan-out","prompt":"Validate input, then run audit log and generate report in parallel."}
+{"id":"pf-39","category":"parallel-fan-out","prompt":"Refund payment, then generate report and audit log in parallel, then notify customer."}
+{"id":"pf-40","category":"parallel-fan-out","prompt":"Validate input, fan out 2 parallel reserve stock calls, then charge payment and notify customer."}
+{"id":"br-01","category":"branches","prompt":"Validate input; if valid equals true, reserve stock and charge payment; otherwise notify customer."}
+{"id":"br-02","category":"branches","prompt":"Reserve stock; if reserved equals true, ship order; then notify customer."}
+{"id":"br-03","category":"branches","prompt":"Charge payment; if status equals PAID, ship order; if status notEquals PAID, notify customer."}
+{"id":"br-04","category":"branches","prompt":"Validate input; if tier equals VIP, generate report; then provision account."}
+{"id":"br-05","category":"branches","prompt":"Extract data; if hasRows equals true, transform data and load warehouse; else audit log."}
+{"id":"br-06","category":"branches","prompt":"Charge payment; if approved equals false, refund payment; then audit log."}
+{"id":"br-07","category":"branches","prompt":"Validate input; if country equals US, ship order; otherwise notify customer."}
+{"id":"br-08","category":"branches","prompt":"Reserve stock; if inStock equals true, charge payment; if inStock equals false, notify customer."}
+{"id":"br-09","category":"branches","prompt":"Transform data; if anomalies equals true, generate report and audit log; then load warehouse."}
+{"id":"br-10","category":"branches","prompt":"Provision account; if isEnterprise equals true, generate report; then notify customer."}
+{"id":"br-11","category":"branches","prompt":"Validate input; if fraudFlag equals true, audit log; if fraudFlag equals false, charge payment."}
+{"id":"br-12","category":"branches","prompt":"Charge payment; if amountHigh equals true, audit log; then ship order."}
+{"id":"br-13","category":"branches","prompt":"Extract data; if empty equals false, transform data and load warehouse."}
+{"id":"br-14","category":"branches","prompt":"Validate refund; if eligible equals true, refund payment and notify customer."}
+{"id":"br-15","category":"branches","prompt":"Reserve stock; if backorder equals true, notify customer; else ship order."}
+{"id":"br-16","category":"branches","prompt":"Provision account; if ssoEnabled equals true, audit log; then notify customer."}
+{"id":"br-17","category":"branches","prompt":"Validate input; if dryRun equals false, load warehouse; then generate report."}
+{"id":"br-18","category":"branches","prompt":"Charge payment; if currency notEquals USD, generate report; then ship order."}
+{"id":"br-19","category":"branches","prompt":"Extract data; if format equals CSV, transform data; then load warehouse."}
+{"id":"br-20","category":"branches","prompt":"Validate input; if priority equals HIGH, reserve stock; then notify customer."}
+{"id":"br-21","category":"branches","prompt":"Ship order; if international equals true, audit log; then notify customer."}
+{"id":"br-22","category":"branches","prompt":"Refund payment; if partial equals true, generate report; then notify customer."}
+{"id":"br-23","category":"branches","prompt":"Validate input; if skipBilling equals false, charge payment; then provision account."}
+{"id":"br-24","category":"branches","prompt":"Transform data; if validSchema equals true, load warehouse; if validSchema equals false, audit log."}
+{"id":"br-25","category":"branches","prompt":"Reserve stock; if fragile equals true, generate report; then ship order."}
+{"id":"br-26","category":"branches","prompt":"Provision account; if trial equals true, notify customer; else charge payment."}
+{"id":"br-27","category":"branches","prompt":"Validate input; if region equals EU, audit log; then transform data."}
+{"id":"br-28","category":"branches","prompt":"Charge payment; if retryable equals true, notify customer; then refund payment."}
+{"id":"br-29","category":"branches","prompt":"Extract data; if incremental equals true, transform data; then load warehouse."}
+{"id":"br-30","category":"branches","prompt":"Validate input; if autoApprove equals true, ship order; then notify customer."}
+{"id":"br-31","category":"branches","prompt":"Reserve stock; if warehouse equals EAST, ship order; else notify customer."}
+{"id":"br-32","category":"branches","prompt":"Transform data; if rowCount notEquals 0, load warehouse; then generate report."}
+{"id":"br-33","category":"branches","prompt":"Provision account; if role equals ADMIN, audit log; then notify customer."}
+{"id":"br-34","category":"branches","prompt":"Validate input; if requiresPayment equals true, charge payment; then ship order."}
+{"id":"br-35","category":"branches","prompt":"Extract data; if sourceDown equals true, notify customer; else transform data."}
+{"id":"br-36","category":"branches","prompt":"Charge payment; if captured equals true, ship order and notify customer."}
+{"id":"br-37","category":"branches","prompt":"Validate input; if archive equals true, load warehouse; then audit log."}
+{"id":"br-38","category":"branches","prompt":"Reserve stock; if quantityOk equals true, charge payment; then audit log."}
+{"id":"br-39","category":"branches","prompt":"Provision account; if verified equals true, reserve stock; then notify customer."}
+{"id":"br-40","category":"branches","prompt":"Validate input; if mode equals FAST, ship order; if mode notEquals FAST, generate report."}
+{"id":"tm-01","category":"timers","prompt":"Reserve stock, sleep for 5 seconds using a timer, then charge payment and ship order."}
+{"id":"tm-02","category":"timers","prompt":"Validate input, wait 10 seconds, then wait for manager_approved signal, then ship order."}
+{"id":"tm-03","category":"timers","prompt":"Provision account, wait 60 seconds using a timer, then notify customer."}
+{"id":"tm-04","category":"timers","prompt":"Charge payment, wait for fraud_cleared signal with a 30 second timeout, then ship order."}
+{"id":"tm-05","category":"timers","prompt":"Wait 2 seconds, extract data, transform data, then load warehouse."}
+{"id":"tm-06","category":"timers","prompt":"Validate input, wait for customer_confirmed signal, then charge payment and notify customer."}
+{"id":"tm-07","category":"timers","prompt":"Reserve stock, wait 15 seconds, then check and notify customer."}
+{"id":"tm-08","category":"timers","prompt":"Ship order, wait 300 seconds, then notify customer for delivery feedback."}
+{"id":"tm-09","category":"timers","prompt":"Validate refund, wait for finance_approved signal with 120 second timeout, then refund payment."}
+{"id":"tm-10","category":"timers","prompt":"Extract data, sleep 5 seconds, transform data, sleep 5 seconds, then load warehouse."}
+{"id":"tm-11","category":"timers","prompt":"Provision account, wait for email_verified signal with 60 second timeout, then audit log."}
+{"id":"tm-12","category":"timers","prompt":"Charge payment, wait 3 seconds, then generate report and notify customer."}
+{"id":"tm-13","category":"timers","prompt":"Validate input, wait for compliance_signoff signal, then load warehouse."}
+{"id":"tm-14","category":"timers","prompt":"Reserve stock, wait for warehouse_ready signal with 45 second timeout, then ship order."}
+{"id":"tm-15","category":"timers","prompt":"Wait 10 seconds, then validate input and provision account."}
+{"id":"tm-16","category":"timers","prompt":"Generate report, wait 20 seconds, then notify customer."}
+{"id":"tm-17","category":"timers","prompt":"Validate input, wait for otp_verified signal with 90 second timeout, then charge payment."}
+{"id":"tm-18","category":"timers","prompt":"Refund payment, wait 5 seconds, then audit log and notify customer."}
+{"id":"tm-19","category":"timers","prompt":"Extract data, wait for upstream_ready signal, then transform data."}
+{"id":"tm-20","category":"timers","prompt":"Provision account, wait 30 seconds, then generate report."}
+{"id":"tm-21","category":"timers","prompt":"Validate input, sleep 1 second, reserve stock, then ship order."}
+{"id":"tm-22","category":"timers","prompt":"Charge payment, wait for three_ds_completed signal with 60 second timeout, then ship order."}
+{"id":"tm-23","category":"timers","prompt":"Wait for legal_approved signal, then publish audit log and notify customer."}
+{"id":"tm-24","category":"timers","prompt":"Reserve stock, wait 12 seconds, then refund payment if needed or notify customer."}
+{"id":"tm-25","category":"timers","prompt":"Transform data, wait 8 seconds, then load warehouse."}
+{"id":"tm-26","category":"timers","prompt":"Validate input, wait for director_signoff signal with 600 second timeout, then provision account."}
+{"id":"tm-27","category":"timers","prompt":"Ship order, wait 60 seconds, then generate report."}
+{"id":"tm-28","category":"timers","prompt":"Extract data, wait for batch_window signal, then load warehouse."}
+{"id":"tm-29","category":"timers","prompt":"Charge payment, sleep 2 seconds, then notify customer."}
+{"id":"tm-30","category":"timers","prompt":"Validate input, wait 5 seconds, wait for payment_confirmed signal, then ship order."}
+{"id":"tm-31","category":"timers","prompt":"Provision account, wait for mfa_enrolled signal with 180 second timeout, then notify customer."}
+{"id":"tm-32","category":"timers","prompt":"Reserve stock, sleep 4 seconds, charge payment, then audit log."}
+{"id":"tm-33","category":"timers","prompt":"Generate report, wait for reviewer_ok signal, then notify customer."}
+{"id":"tm-34","category":"timers","prompt":"Validate input, wait 30 seconds, then refund payment."}
+{"id":"tm-35","category":"timers","prompt":"Extract data, wait 2 seconds, transform data, then audit log."}
+{"id":"tm-36","category":"timers","prompt":"Wait for carrier_pickup signal with 300 second timeout, then notify customer."}
+{"id":"tm-37","category":"timers","prompt":"Provision account, sleep 5 seconds, then audit log."}
+{"id":"tm-38","category":"timers","prompt":"Charge payment, wait 10 seconds, then ship order."}
+{"id":"tm-39","category":"timers","prompt":"Validate input, wait for kyc_passed signal with 120 second timeout, then provision account."}
+{"id":"tm-40","category":"timers","prompt":"Reserve stock, wait 6 seconds, then notify customer."}
+{"id":"am-01","category":"ambiguous","prompt":"Do the usual thing for a new order."}
+{"id":"am-02","category":"ambiguous","prompt":"Run my workflow."}
+{"id":"am-03","category":"ambiguous","prompt":"Process everything quickly and handle errors somehow."}
+{"id":"am-04","category":"ambiguous","prompt":"Call quantum-teleportation-service and then ship order."}
+{"id":"am-05","category":"ambiguous","prompt":"Step A depends on Step B and Step B depends on Step A."}
+{"id":"am-06","category":"ambiguous","prompt":"Maybe charge payment or maybe skip it, whatever makes sense."}
+{"id":"am-07","category":"ambiguous","prompt":"Use blockchain-mint-nft to create a token then notify customer."}
+{"id":"am-08","category":"ambiguous","prompt":"Make a workflow with zero steps."}
+{"id":"am-09","category":"ambiguous","prompt":"Wait for something to happen and then finish."}
+{"id":"am-10","category":"ambiguous","prompt":"Handle customer stuff."}
+{"id":"am-11","category":"ambiguous","prompt":"Run step1 before step1 finishes."}
+{"id":"am-12","category":"ambiguous","prompt":"Call legacy-mainframe-sync then load warehouse."}
+{"id":"am-13","category":"ambiguous","prompt":"Do ETL or maybe onboarding depending on the mood."}
+{"id":"am-14","category":"ambiguous","prompt":"Retry forever with 1000 attempts and negative timeout."}
+{"id":"am-15","category":"ambiguous","prompt":"Send a fax using fax-gateway-v1 then audit log."}
+{"id":"am-16","category":"ambiguous","prompt":"Just fix the broken orders."}
+{"id":"am-17","category":"ambiguous","prompt":"Run ML inference with gpu-cluster-predict then generate report."}
+{"id":"am-18","category":"ambiguous","prompt":"Loop charge payment until customer pays."}
+{"id":"am-19","category":"ambiguous","prompt":"Do the onboarding pipeline from last week."}
+{"id":"am-20","category":"ambiguous","prompt":"Trigger sap-erp-post then ship order."}
+{"id":"am-21","category":"ambiguous","prompt":"Create an empty DAG."}
+{"id":"am-22","category":"ambiguous","prompt":"Wait for a signal whose name we will decide later."}
+{"id":"am-23","category":"ambiguous","prompt":"Call stripe-webhook-verify and kafka-publish then notify customer."}
+{"id":"am-24","category":"ambiguous","prompt":"Automate finance."}
+{"id":"am-25","category":"ambiguous","prompt":"Run step1 and step2, where step1 depends on missing-step."}
+{"id":"am-26","category":"ambiguous","prompt":"Use send-pigeon-carrier to notify customer."}
+{"id":"am-27","category":"ambiguous","prompt":"Sleep for -50 seconds then ship order."}
+{"id":"am-28","category":"ambiguous","prompt":"Do the thing after the other thing."}
+{"id":"am-29","category":"ambiguous","prompt":"Invoke mainframe-cobol-batch then transform data."}
+{"id":"am-30","category":"ambiguous","prompt":"Charge payment and also don't charge payment at the same time."}
+{"id":"am-31","category":"ambiguous","prompt":"Run something for compliance."}
+{"id":"am-32","category":"ambiguous","prompt":"Call unknown-activity-xyz then audit log."}
+{"id":"am-33","category":"ambiguous","prompt":"Make two activities with the exact same id 'step1'."}
+{"id":"am-34","category":"ambiguous","prompt":"Process data somehow."}
+{"id":"am-35","category":"ambiguous","prompt":"Call biometric-retina-scan then provision account."}
+{"id":"am-36","category":"ambiguous","prompt":"Schedule a timer with no delaySeconds and no type."}
+{"id":"am-37","category":"ambiguous","prompt":"Do what the admin usually does."}
+{"id":"am-38","category":"ambiguous","prompt":"Run drone-dispatch-delivery after reserve stock."}
+{"id":"am-39","category":"ambiguous","prompt":"Create a cyclic workflow A -> B -> C -> A."}
+{"id":"am-40","category":"ambiguous","prompt":"Something."}

@@ -15,6 +15,8 @@ DurableFlow is a distributed, event-sourced workflow orchestration engine writte
 | `durableflow-worker-sdk` | `io.durableflow.worker` | Java worker library with `@Activity` / functional `ActivityRegistry`, `ActivityContext` (including `idempotencyKey`), and `WorkerRunner` with graceful shutdown. |
 | `durableflow-demo` | `io.durableflow.demo` | Order-fulfilment and approval-fulfilment demos, idempotent `FakePaymentService`, worker main class, and Testcontainers E2E tests. |
 | `durableflow-chaos` | `io.durableflow.chaos` | Seeded chaos testing CLI, `EffectLedger`, fault injectors, 6-invariant verifier, and markdown/JSON report generator. |
+| `durableflow-ai` | `io.durableflow.ai` | Optional AI workflow generation (`generate-workflow.v1`), failure root-cause analysis (`analyze-failure.v1`), `Redactor`, JSON Schema + `DefinitionValidator` pipeline, rate limiting, and circuit breaker. |
+| `durableflow-ai-eval` | `io.durableflow.aieval` | Evaluation harness for AI workflow generation (200-prompt dataset) and failure analysis (30 injected failure scenarios, CSV scorer, markdown report). |
 
 ## Running Locally
 
@@ -109,3 +111,4 @@ curl http://localhost:8080/api/v1/executions/<executionId>/history
 | **Phase 3: Multi-Tenancy & Ops** | Namespace isolation across executions/tasks/timers/signals, dead-letter queue (DLQ) & replay, deterministic replay verification, and embedded Operator Console (`/console`). | Complete |
 | **Phase 4: Chaos at Volume & CI** | `durableflow-chaos` CLI, `EffectLedger`, reversible fault injectors, 6-invariant verification, chaos report generator, GitHub Actions CI + Checkstyle + smoke workflow. See [docs/chaos-testing.md](docs/chaos-testing.md) and [docs/chaos-report.md](docs/chaos-report.md). | Complete |
 | **Phase 5: Security, Live SSE & Dashboard** | Multi-tenant namespaces, BCrypt users + HS256 JWT RBAC, gRPC worker API keys, `pg_notify` cross-node SSE, `/graph` & `/cluster/stats`, React/TypeScript DAG dashboard, Playwright & live-latency check. See [docs/dashboard.md](docs/dashboard.md) and [docs/security.md](docs/security.md). | Complete |
+| **Phase 6: AI Features & Evaluations** | Natural-language workflow generation with single repair attempt & confirmation gate, failure root-cause analysis with pre-model `Redactor` & evidence verification, React dashboard AI panels, and `durableflow-ai-eval` benchmark suite. See [docs/ai-features.md](docs/ai-features.md) and [docs/ai-evaluation.md](docs/ai-evaluation.md). | Complete |

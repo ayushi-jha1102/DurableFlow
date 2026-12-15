@@ -58,7 +58,7 @@ class RedactorTest {
 
         ObjectNode node = mapper.createObjectNode();
         node.put("email", "not-an-email-tag");
-        node.put("longField", "x".repeat(200));
+        node.put("longField", "long-message ".repeat(20));
 
         Redactor.RedactedJson res = redactor.redactJson("analytics", node);
         assertThat(res.node().get("email").asText()).isEqualTo("not-an-email-tag");

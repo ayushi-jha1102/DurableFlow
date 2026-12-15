@@ -29,8 +29,11 @@ desktop.ini
 # Logs
 *.log
 
-# Chaos generated per-run files (keep summary.json and .gitkeep)
+# Chaos & AI generated per-run files (keep summary.json and .gitkeep)
 results/chaos/run-*.json
+results/ai/generation-eval.json
+results/ai/failure-analysis.csv
+results/ai/failure-analysis-review.md
 
 # Secrets & Frontend & Loadtest outputs
 .env

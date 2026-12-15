@@ -1,0 +1,14 @@
+[
+  { "type": "reserve-stock", "description": "Reserves warehouse inventory for an order" },
+  { "type": "charge-payment", "description": "Charges a customer payment method with idempotency" },
+  { "type": "refund-payment", "description": "Refunds a previously captured payment" },
+  { "type": "ship-order", "description": "Creates a shipping label and dispatches the parcel" },
+  { "type": "notify-customer", "description": "Sends an email or SMS notification to the customer" },
+  { "type": "validate-input", "description": "Validates incoming request fields and business rules" },
+  { "type": "extract-data", "description": "Extracts records from an upstream data source" },
+  { "type": "transform-data", "description": "Normalizes and enriches extracted records" },
+  { "type": "load-warehouse", "description": "Writes transformed records into the analytics warehouse" },
+  { "type": "provision-account", "description": "Creates a user or tenant account and assigns roles" },
+  { "type": "generate-report", "description": "Renders a PDF or CSV summary report" },
+  { "type": "audit-log", "description": "Records a compliance audit event" }
+]

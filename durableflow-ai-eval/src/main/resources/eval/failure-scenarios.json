@@ -1,0 +1,35 @@
+[
+  {"id":"bi-01","category":"bad-input","trueCause":"Missing required field orderId caused NullPointerException","injection":"missing_order_id"},
+  {"id":"bi-02","category":"bad-input","trueCause":"Negative amountCents rejected by input validation","injection":"negative_amount"},
+  {"id":"bi-03","category":"bad-input","trueCause":"Malformed currency code 'XYZ123' failed ISO-4217 check","injection":"invalid_currency"},
+  {"id":"bi-04","category":"bad-input","trueCause":"Empty items array in checkout payload","injection":"empty_items"},
+  {"id":"bi-05","category":"bad-input","trueCause":"Invalid email format in customer notification payload","injection":"invalid_email"},
+  {"id":"bi-06","category":"bad-input","trueCause":"Unparseable ISO-8601 shipDate string","injection":"invalid_date"},
+  {"id":"bi-07","category":"bad-input","trueCause":"Unknown warehouse region code 'MARS-1'","injection":"unknown_region"},
+  {"id":"bi-08","category":"bad-input","trueCause":"Null customerId in account provisioning request","injection":"null_customer_id"},
+
+  {"id":"dt-01","category":"downstream-timeout","trueCause":"Payment gateway HTTP call exceeded 30s startToClose timeout","injection":"payment_30s_timeout"},
+  {"id":"dt-02","category":"downstream-timeout","trueCause":"Shipping carrier API returned 504 Gateway Timeout after retries","injection":"carrier_504"},
+  {"id":"dt-03","category":"downstream-timeout","trueCause":"Warehouse ERP reservation timed out waiting for lock","injection":"erp_lock_timeout"},
+  {"id":"dt-04","category":"downstream-timeout","trueCause":"CRM webhook read timed out after 15000ms","injection":"crm_read_timeout"},
+  {"id":"dt-05","category":"downstream-timeout","trueCause":"Tax calculation service exceeded socket read timeout","injection":"tax_socket_timeout"},
+  {"id":"dt-06","category":"downstream-timeout","trueCause":"PDF renderer timed out generating large invoice","injection":"pdf_render_timeout"},
+  {"id":"dt-07","category":"downstream-timeout","trueCause":"Analytics warehouse bulk load timed out","injection":"warehouse_load_timeout"},
+  {"id":"dt-08","category":"downstream-timeout","trueCause":"SMS provider timed out across all retry attempts","injection":"sms_timeout"},
+
+  {"id":"ab-01","category":"activity-bug","trueCause":"Off-by-one IndexOutOfBoundsException in line-item discount loop","injection":"index_out_of_bounds"},
+  {"id":"ab-02","category":"activity-bug","trueCause":"ArithmeticException divide by zero when quantity is 0","injection":"divide_by_zero"},
+  {"id":"ab-03","category":"activity-bug","trueCause":"IllegalStateException due to uninitialized tax calculator","injection":"illegal_state"},
+  {"id":"ab-04","category":"activity-bug","trueCause":"ClassCastException casting Integer amount to String","injection":"class_cast"},
+  {"id":"ab-05","category":"activity-bug","trueCause":"UnsupportedOperationException mutating immutable List.of()","injection":"immutable_list_mutation"},
+  {"id":"ab-06","category":"activity-bug","trueCause":"NumberFormatException parsing decimal string as integer","injection":"number_format"},
+  {"id":"ab-07","category":"activity-bug","trueCause":"AssertionError in inventory reconciliation invariant","injection":"assertion_error"},
+
+  {"id":"dd-01","category":"dependency-down","trueCause":"Connection refused to downstream payment service on port 19991","injection":"payment_conn_refused"},
+  {"id":"dd-02","category":"dependency-down","trueCause":"UnknownHostException resolving inventory.internal.local","injection":"dns_failure"},
+  {"id":"dd-03","category":"dependency-down","trueCause":"SMTP relay returned 503 Service Unavailable","injection":"smtp_503"},
+  {"id":"dd-04","category":"dependency-down","trueCause":"Redis cache cluster connection refused","injection":"redis_conn_refused"},
+  {"id":"dd-05","category":"dependency-down","trueCause":"Object storage S3 endpoint returned 503 SlowDown","injection":"s3_503"},
+  {"id":"dd-06","category":"dependency-down","trueCause":"Identity provider OIDC discovery endpoint unreachable","injection":"idp_unreachable"},
+  {"id":"dd-07","category":"dependency-down","trueCause":"Message broker SSLHandshakeException","injection":"broker_ssl_error"}
+]

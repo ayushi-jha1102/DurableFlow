@@ -17,8 +17,9 @@
         <module>durableflow-proto</module>
         <module>durableflow-engine</module>
         <module>durableflow-ai</module>
-        <module>durableflow-server</module>
         <module>durableflow-worker-sdk</module>
+        <module>durableflow-ai-eval</module>
+        <module>durableflow-server</module>
         <module>durableflow-demo</module>
         <module>durableflow-chaos</module>
     </modules>

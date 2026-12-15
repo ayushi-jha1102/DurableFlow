@@ -1,0 +1,27 @@
+{
+  "name": "approval-fulfilment",
+  "version": 1,
+  "activities": [
+    {
+      "id": "cool-off-timer",
+      "type": "TIMER",
+      "dependsOn": [],
+      "delaySeconds": 1
+    },
+    {
+      "id": "manager-approval",
+      "type": "SIGNAL",
+      "dependsOn": ["cool-off-timer"],
+      "waitForSignal": "manager_approved"
+    },
+    {
+      "id": "fulfil-order",
+      "type": "CHILD_WORKFLOW",
+      "dependsOn": ["manager-approval"],
+      "childWorkflow": {
+        "name": "order-fulfilment",
+        "version": 1
+      }
+    }
+  ]
+}

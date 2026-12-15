@@ -17,6 +17,7 @@ message PollRequest {
   string namespace = 1;
   string worker_id = 2;
   repeated string activity_types = 3;
+  map<string, string> activity_descriptions = 4;
 }
 
 message Task {

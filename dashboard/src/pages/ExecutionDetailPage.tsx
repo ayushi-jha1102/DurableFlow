@@ -199,7 +199,19 @@ export function ExecutionDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <ExecutionDetailSlot executionId={execution.id} />
+          <ExecutionDetailSlot
+            executionId={execution.id}
+            executionStatus={activeGraph.executionStatus}
+            onSelectSequence={(seq) => {
+              setExpandedEventSeq(seq);
+              const match = liveEvents.find((e) => e.sequenceNumber === seq);
+              const actId = match && typeof match.payload.activityId === 'string'
+                ? match.payload.activityId
+                : null;
+              if (actId) setSelectedNodeId(actId);
+              document.getElementById(`event-seq-${seq}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }}
+          />
           {canOperate && (
             <>
               <button
@@ -303,12 +315,17 @@ export function ExecutionDetailPage() {
             const expanded = expandedEventSeq === ev.sequenceNumber;
             return (
               <div
+                id={`event-seq-${ev.sequenceNumber}`}
                 key={ev.sequenceNumber}
                 onClick={() => {
                   if (actId) setSelectedNodeId(actId);
                   setExpandedEventSeq(expanded ? null : ev.sequenceNumber);
                 }}
-                className="cursor-pointer rounded border border-slate-200 p-2 text-xs hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50"
+                className={`cursor-pointer rounded border p-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
+                  expanded
+                    ? 'border-sky-500 ring-1 ring-sky-500 dark:border-sky-400'
+                    : 'border-slate-200 dark:border-slate-800'
+                }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">

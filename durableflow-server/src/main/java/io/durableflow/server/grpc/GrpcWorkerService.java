@@ -18,6 +18,7 @@ import io.durableflow.proto.worker.v1.PollRequest;
 import io.durableflow.proto.worker.v1.Task;
 import io.durableflow.proto.worker.v1.WorkerServiceGrpc;
 import io.durableflow.server.DurableFlowProperties;
+import io.durableflow.server.rest.ActivityTypeRepository;
 import io.durableflow.server.security.WorkerApiKeyInterceptor;
 import io.grpc.Context;
 import io.grpc.Status;
@@ -42,6 +43,7 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
 
     private final TaskQueue taskQueue;
     private final OrchestrationService orchestrationService;
+    private final ActivityTypeRepository activityTypeRepository;
     private final ObjectMapper objectMapper;
     private final long pollTimeoutMs;
     private final long pollIntervalMs;
@@ -49,11 +51,13 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
     public GrpcWorkerService(
             TaskQueue taskQueue,
             OrchestrationService orchestrationService,
+            ActivityTypeRepository activityTypeRepository,
             ObjectMapper objectMapper,
             DurableFlowProperties properties
     ) {
         this.taskQueue = Objects.requireNonNull(taskQueue);
         this.orchestrationService = Objects.requireNonNull(orchestrationService);
+        this.activityTypeRepository = Objects.requireNonNull(activityTypeRepository);
         this.objectMapper = Objects.requireNonNull(objectMapper);
         this.pollTimeoutMs = properties.grpc().pollTimeoutMs();
         this.pollIntervalMs = Math.max(50L, properties.grpc().pollIntervalMs());
@@ -79,6 +83,10 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
                     .withDescription("worker_id and at least one activity_type are required")
                     .asRuntimeException());
             return;
+        }
+
+        if (!request.getActivityDescriptionsMap().isEmpty()) {
+            activityTypeRepository.upsertAll(namespace, activityTypes, request.getActivityDescriptionsMap());
         }
 
         long deadlineNanos = System.nanoTime() + pollTimeoutMs * 1_000_000L;

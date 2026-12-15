@@ -1,5 +1,6 @@
 package io.durableflow.server.rest;
 
+import io.durableflow.ai.llm.LlmException;
 import io.durableflow.engine.orchestrator.InvalidDefinitionException;
 import io.durableflow.engine.orchestrator.NotFoundException;
 import io.durableflow.server.security.TooManyRequestsException;
@@ -85,6 +86,18 @@ public class GlobalExceptionHandler {
                         HttpStatus.CONFLICT.value(),
                         "Conflict",
                         "Resource already exists or violates constraint",
+                        List.of()));
+    }
+
+    @ExceptionHandler(LlmException.class)
+    public ResponseEntity<ApiError> handleLlmException(LlmException ex) {
+        HttpStatus status = HttpStatus.resolve(ex.getStatusCode());
+        HttpStatus effective = status != null ? status : HttpStatus.BAD_GATEWAY;
+        return ResponseEntity.status(effective)
+                .body(ApiError.of(
+                        effective.value(),
+                        effective.getReasonPhrase(),
+                        ex.getMessage(),
                         List.of()));
     }
 

@@ -11,8 +11,24 @@ public record GenerationResult(
         GenerationStatus status,
         WorkflowDefinition definition,
         String rawJson,
+        List<String> schemaErrors,
+        List<String> semanticErrors,
         List<String> errors,
+        String explanation,
+        boolean repairAttempted,
         int attempts,
-        String promptVersion
+        String promptVersion,
+        AiUsage usage
 ) {
+    public GenerationResult(
+            GenerationStatus status,
+            WorkflowDefinition definition,
+            String rawJson,
+            List<String> errors,
+            int attempts,
+            String promptVersion
+    ) {
+        this(status, definition, rawJson, List.of(), List.of(), errors, "", attempts > 1,
+                attempts, promptVersion, new AiUsage(0, 0, 0L));
+    }
 }

@@ -7,6 +7,7 @@ import { DefinitionsPage } from './pages/DefinitionsPage';
 import { ExecutionDetailPage } from './pages/ExecutionDetailPage';
 import { ExecutionsPage } from './pages/ExecutionsPage';
 import { LoginPage } from './pages/LoginPage';
+import { CreateFromTextPanel } from './components/CreateFromTextPanel';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -41,6 +42,7 @@ export function AppRoutes() {
         <Route path="executions" element={<ExecutionsPage />} />
         <Route path="executions/:id" element={<ExecutionDetailPage />} />
         <Route path="definitions" element={<DefinitionsPage />} />
+        <Route path="definitions/new" element={<CreateFromTextPanel initialOpen />} />
         <Route path="cluster" element={<ClusterPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/executions" replace />} />

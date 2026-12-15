@@ -99,9 +99,12 @@ public class SecurityConfig {
                                 "/api/v1/executions",
                                 "/api/v1/executions/*/signals/*",
                                 "/api/v1/executions/*/cancel",
-                                "/api/v1/dlq/*/replay")
+                                "/api/v1/dlq/*/replay",
+                                "/api/v1/ai/workflows/generate")
                         .hasAnyRole("OPERATOR", "ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/v1/executions/*/replay-check")
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/v1/executions/*/replay-check",
+                                "/api/v1/ai/executions/*/analyze")
                         .hasAnyRole("VIEWER", "OPERATOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/**")
                         .hasAnyRole("VIEWER", "OPERATOR", "ADMIN")

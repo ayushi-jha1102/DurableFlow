@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ActivityRegistry {
 
     private final Map<String, ActivityHandler> handlers = new ConcurrentHashMap<>();
+    private final Map<String, String> descriptions = new ConcurrentHashMap<>();
 
     /**
      * Registers a functional handler for the given activity type.
@@ -24,11 +25,21 @@ public final class ActivityRegistry {
      * @return this registry for fluent chaining
      */
     public ActivityRegistry register(String activityType, ActivityHandler handler) {
+        return register(activityType, "", handler);
+    }
+
+    /**
+     * Registers a functional handler with an optional description.
+     */
+    public ActivityRegistry register(String activityType, String description, ActivityHandler handler) {
         if (activityType == null || activityType.isBlank()) {
             throw new IllegalArgumentException("activityType must not be blank");
         }
         Objects.requireNonNull(handler, "handler must not be null");
         handlers.put(activityType, handler);
+        if (description != null && !description.isBlank()) {
+            descriptions.put(activityType, description.trim());
+        }
         return this;
     }
 
@@ -50,7 +61,7 @@ public final class ActivityRegistry {
                 throw new IllegalArgumentException(
                         "@Activity method " + method.getName() + " must take a single ActivityContext parameter");
             }
-            register(annotation.value(), ctx -> {
+            register(annotation.value(), annotation.description(), ctx -> {
                 try {
                     return method.invoke(target, ctx);
                 } catch (InvocationTargetException e) {
@@ -71,5 +82,9 @@ public final class ActivityRegistry {
 
     public List<String> registeredTypes() {
         return List.copyOf(handlers.keySet());
+    }
+
+    public Map<String, String> registeredDescriptions() {
+        return Map.copyOf(descriptions);
     }
 }

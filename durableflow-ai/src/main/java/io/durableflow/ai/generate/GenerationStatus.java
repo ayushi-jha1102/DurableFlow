@@ -6,5 +6,6 @@ package io.durableflow.ai.generate;
 public enum GenerationStatus {
     VALID,
     REPAIRED,
-    INVALID
+    INVALID,
+    NEEDS_CLARIFICATION
 }

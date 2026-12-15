@@ -115,6 +115,7 @@ public final class WorkerRunner implements AutoCloseable {
                         .setNamespace(namespace)
                         .setWorkerId(workerId)
                         .addAllActivityTypes(activityTypes)
+                        .putAllActivityDescriptions(registry.registeredDescriptions())
                         .build());
 
                 if (task.getTaskId().isEmpty()) {

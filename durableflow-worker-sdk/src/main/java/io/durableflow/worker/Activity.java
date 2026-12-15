@@ -19,4 +19,11 @@ public @interface Activity {
      * @return activity type
      */
     String value();
+
+    /**
+     * Optional human-readable description exposed via {@code GET /api/v1/activity-types}.
+     *
+     * @return description
+     */
+    String description() default "";
 }

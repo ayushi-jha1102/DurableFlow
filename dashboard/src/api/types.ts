@@ -126,3 +126,52 @@ export interface DeadLetterTask {
   failedAt: string;
   replayedAt: string | null;
 }
+
+export type GenerationStatus = 'VALID' | 'REPAIRED' | 'INVALID' | 'NEEDS_CLARIFICATION';
+
+export interface AiUsage {
+  inputTokens: number;
+  outputTokens: number;
+  latencyMs: number;
+}
+
+export interface GenerateWorkflowResponse {
+  proposal: WorkflowDefinition | null;
+  status: GenerationStatus;
+  validation: {
+    schemaErrors: string[];
+    semanticErrors: string[];
+  };
+  explanation: string;
+  repairAttempted: boolean;
+  promptVersion: string;
+  usage: AiUsage;
+}
+
+export type FailureCategory =
+  | 'BAD_INPUT'
+  | 'DOWNSTREAM_TIMEOUT'
+  | 'ACTIVITY_BUG'
+  | 'DEPENDENCY_DOWN'
+  | 'UNKNOWN';
+
+export type ConfidenceLevel = 'LOW' | 'MEDIUM' | 'HIGH';
+
+export interface EvidenceItem {
+  eventSequence: number;
+  quote: string;
+}
+
+export interface FailureAnalysisResponse {
+  rootCause: string;
+  category: FailureCategory;
+  evidence: EvidenceItem[];
+  droppedInvalidEvidenceCount: number;
+  suggestedFix: string;
+  confidence: ConfidenceLevel;
+  usage: AiUsage;
+  redactionApplied: boolean;
+  cached: boolean;
+  promptVersion: string;
+}
+

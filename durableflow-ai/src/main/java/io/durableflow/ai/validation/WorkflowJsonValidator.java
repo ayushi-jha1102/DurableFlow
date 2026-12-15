@@ -57,14 +57,16 @@ public final class WorkflowJsonValidator {
     public WorkflowValidationOutcome validate(String rawLlmOutput, Set<String> registeredActivityTypes) {
         String extracted = extractJson(rawLlmOutput);
         if (extracted.isBlank()) {
-            return WorkflowValidationOutcome.failed("", List.of("LLM response did not contain a JSON object"));
+            return WorkflowValidationOutcome.schemaFailed(
+                    "", List.of("LLM response did not contain a JSON object"));
         }
 
         JsonNode tree;
         try {
             tree = objectMapper.readTree(extracted);
         } catch (Exception e) {
-            return WorkflowValidationOutcome.failed(extracted, List.of("Invalid JSON syntax: " + e.getMessage()));
+            return WorkflowValidationOutcome.schemaFailed(
+                    extracted, List.of("Invalid JSON syntax: " + e.getMessage()));
         }
 
         Set<ValidationMessage> schemaErrors = schema.validate(tree);
@@ -73,20 +75,20 @@ public final class WorkflowJsonValidator {
                     .map(ValidationMessage::getMessage)
                     .sorted()
                     .toList();
-            return WorkflowValidationOutcome.failed(extracted, msgs);
+            return WorkflowValidationOutcome.schemaFailed(extracted, msgs);
         }
 
         WorkflowDefinition definition;
         try {
             definition = objectMapper.treeToValue(tree, WorkflowDefinition.class);
         } catch (Exception e) {
-            return WorkflowValidationOutcome.failed(extracted,
+            return WorkflowValidationOutcome.schemaFailed(extracted,
                     List.of("Failed to deserialize WorkflowDefinition: " + e.getMessage()));
         }
 
         ValidationResult semantic = definitionValidator.validate(definition, registeredActivityTypes);
         if (!semantic.valid()) {
-            return WorkflowValidationOutcome.failed(extracted, new ArrayList<>(semantic.errors()));
+            return WorkflowValidationOutcome.semanticFailed(extracted, new ArrayList<>(semantic.errors()));
         }
 
         return WorkflowValidationOutcome.ok(definition, extracted);

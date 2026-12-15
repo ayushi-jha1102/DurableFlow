@@ -1,0 +1,60 @@
+name: Chaos Smoke
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * *'
+
+jobs:
+  chaos-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Package JARs
+        run: mvn -B package -DskipTests
+
+      - name: Start Chaos Compose Stack
+        run: docker compose --profile chaos up -d --build
+
+      - name: Wait for DurableFlow Server Health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8080/actuator/health | grep -q UP; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+
+      - name: Run Chaos Smoke Suite (20 runs)
+        run: |
+          java -cp "durableflow-chaos/target/durableflow-chaos-0.1.0-SNAPSHOT.jar:durableflow-chaos/target/dependency/*" \
+            io.durableflow.chaos.ChaosCli run --runs 20 --profile smoke --seed 42 --out results/chaos
+
+      - name: Generate Chaos Report
+        if: always()
+        run: |
+          java -cp "durableflow-chaos/target/durableflow-chaos-0.1.0-SNAPSHOT.jar:durableflow-chaos/target/dependency/*" \
+            io.durableflow.chaos.ChaosCli report --in results/chaos --out docs/chaos-report.md
+
+      - name: Upload Chaos Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaos-smoke-results
+          path: |
+            results/chaos/**
+            docs/chaos-report.md
+
+      - name: Tear Down Compose Stack
+        if: always()
+        run: docker compose --profile chaos down -v

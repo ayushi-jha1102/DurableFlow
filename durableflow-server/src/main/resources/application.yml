@@ -22,6 +22,10 @@ durableflow:
     - charge-payment
     - ship-order
     - notify-customer
+    - chaos-extract
+    - chaos-merge
+    - chaos-finalize
+    - chaos-step
 
 logging:
   level:

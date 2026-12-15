@@ -1,0 +1,28 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: durableflow-server
+  datasource:
+    url: ${DURABLEFLOW_DB_URL:jdbc:postgresql://localhost:5432/durableflow}
+    username: ${DURABLEFLOW_DB_USER:durableflow}
+    password: ${DURABLEFLOW_DB_PASSWORD:durableflow}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+durableflow:
+  grpc:
+    port: ${DURABLEFLOW_GRPC_PORT:9090}
+    poll-timeout-ms: ${DURABLEFLOW_GRPC_POLL_TIMEOUT_MS:10000}
+    poll-interval-ms: ${DURABLEFLOW_GRPC_POLL_INTERVAL_MS:200}
+  registered-activity-types:
+    - reserve-stock
+    - charge-payment
+    - ship-order
+    - notify-customer
+
+logging:
+  level:
+    io.durableflow: INFO

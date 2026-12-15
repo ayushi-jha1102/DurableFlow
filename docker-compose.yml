@@ -16,5 +16,65 @@ services:
     volumes:
       - durableflow_pgdata:/var/lib/postgresql/data
 
+  effect-postgres:
+    image: postgres:16-alpine
+    container_name: durableflow-effect-postgres
+    profiles: ["chaos"]
+    environment:
+      POSTGRES_DB: effect_ledger
+      POSTGRES_USER: ${DURABLEFLOW_DB_USER:-durableflow}
+      POSTGRES_PASSWORD: ${DURABLEFLOW_DB_PASSWORD:-durableflow}
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U durableflow -d effect_ledger"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.9.0
+    container_name: durableflow-toxiproxy
+    profiles: ["chaos"]
+    ports:
+      - "8474:8474"
+      - "15432:15432"
+      - "19090:19090"
+
+  durableflow-server:
+    build:
+      context: ./durableflow-server
+    container_name: durableflow-server
+    profiles: ["chaos"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DURABLEFLOW_DB_URL: jdbc:postgresql://postgres:5432/durableflow
+      DURABLEFLOW_DB_USER: ${DURABLEFLOW_DB_USER:-durableflow}
+      DURABLEFLOW_DB_PASSWORD: ${DURABLEFLOW_DB_PASSWORD:-durableflow}
+      DURABLEFLOW_GRPC_PORT: 9090
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+
+  chaos-worker:
+    build:
+      context: ./durableflow-chaos
+    container_name: durableflow-chaos-worker
+    profiles: ["chaos"]
+    depends_on:
+      durableflow-server:
+        condition: service_started
+      effect-postgres:
+        condition: service_healthy
+    environment:
+      DURABLEFLOW_GRPC_HOST: durableflow-server
+      DURABLEFLOW_GRPC_PORT: 9090
+      EFFECT_LEDGER_DB_URL: jdbc:postgresql://effect-postgres:5432/effect_ledger
+      EFFECT_LEDGER_DB_USER: ${DURABLEFLOW_DB_USER:-durableflow}
+      EFFECT_LEDGER_DB_PASSWORD: ${DURABLEFLOW_DB_PASSWORD:-durableflow}
+      CHAOS_WORKER_ID: chaos-worker-1
+
 volumes:
   durableflow_pgdata:

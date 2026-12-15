@@ -135,9 +135,23 @@ public class GrpcWorkerService extends WorkerServiceGrpc.WorkerServiceImplBase {
 
     @Override
     public void heartbeat(HeartbeatRequest request, StreamObserver<HeartbeatResponse> responseObserver) {
-        responseObserver.onError(Status.UNIMPLEMENTED
-                .withDescription("Heartbeat is planned for Phase 2")
-                .asRuntimeException());
+        try {
+            UUID taskId = UUID.fromString(request.getTaskId());
+            boolean extended = taskQueue.heartbeat(taskId, TaskQueue.DEFAULT_LEASE_DURATION);
+            if (!extended) {
+                responseObserver.onError(Status.NOT_FOUND
+                        .withDescription("Running task not found for heartbeat: " + taskId)
+                        .asRuntimeException());
+                return;
+            }
+            responseObserver.onNext(HeartbeatResponse.getDefaultInstance());
+            responseObserver.onCompleted();
+        } catch (IllegalArgumentException e) {
+            responseObserver.onError(Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
+        } catch (Exception e) {
+            log.error("Error processing heartbeat for task {}", request.getTaskId(), e);
+            responseObserver.onError(Status.INTERNAL.withDescription(e.getMessage()).asRuntimeException());
+        }
     }
 
     private Task toProto(QueuedTask task) {

@@ -8,15 +8,6 @@ import java.util.UUID;
 
 /**
  * Summary projection of a workflow execution row in PostgreSQL.
- *
- * @param id                unique execution identifier
- * @param definitionName    workflow definition name
- * @param definitionVersion pinned workflow definition version
- * @param status            current execution status
- * @param input             initial JSON input
- * @param result            final JSON result (nullable until completed)
- * @param createdAt         creation timestamp
- * @param updatedAt         last update timestamp
  */
 public record WorkflowExecution(
         UUID id,
@@ -26,6 +17,20 @@ public record WorkflowExecution(
         JsonNode input,
         JsonNode result,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        UUID parentExecutionId,
+        String parentActivityId
 ) {
+    public WorkflowExecution(
+            UUID id,
+            String definitionName,
+            int definitionVersion,
+            ExecutionStatus status,
+            JsonNode input,
+            JsonNode result,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        this(id, definitionName, definitionVersion, status, input, result, createdAt, updatedAt, null, null);
+    }
 }

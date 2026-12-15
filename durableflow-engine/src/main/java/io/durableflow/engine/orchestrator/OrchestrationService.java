@@ -9,21 +9,39 @@ import io.durableflow.engine.decider.Decider;
 import io.durableflow.engine.decider.ExecutionStatus;
 import io.durableflow.engine.eventstore.ConcurrencyConflictException;
 import io.durableflow.engine.eventstore.EventStore;
+import io.durableflow.engine.signal.SignalRepository;
 import io.durableflow.engine.taskqueue.QueuedTask;
 import io.durableflow.engine.taskqueue.TaskQueue;
+import io.durableflow.engine.timer.DurableTimer;
+import io.durableflow.engine.timer.TimerRepository;
 import io.durableflow.model.definition.WorkflowDefinition;
 import io.durableflow.model.event.ActivityCompleted;
 import io.durableflow.model.event.ActivityFailed;
+import io.durableflow.model.event.ActivityReclaimed;
 import io.durableflow.model.event.ActivityScheduled;
 import io.durableflow.model.event.ActivitySkipped;
 import io.durableflow.model.event.ActivityStarted;
+import io.durableflow.model.event.ActivityTimedOut;
+import io.durableflow.model.event.ChildWorkflowCompleted;
+import io.durableflow.model.event.ChildWorkflowFailed;
+import io.durableflow.model.event.ChildWorkflowStarted;
 import io.durableflow.model.event.HistoryEvent;
+import io.durableflow.model.event.SignalConsumed;
+import io.durableflow.model.event.SignalReceived;
 import io.durableflow.model.event.StoredEvent;
+import io.durableflow.model.event.TimerCancelled;
+import io.durableflow.model.event.TimerFired;
+import io.durableflow.model.event.TimerScheduled;
+import io.durableflow.model.event.WorkflowCancelled;
 import io.durableflow.model.event.WorkflowCompleted;
 import io.durableflow.model.event.WorkflowFailed;
 import io.durableflow.model.event.WorkflowStarted;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -41,7 +59,7 @@ import java.util.UUID;
 
 /**
  * Coordinates workflow execution lifecycle across {@link EventStore}, {@link Decider},
- * {@link TaskQueue}, and PostgreSQL execution metadata.
+ * {@link TaskQueue}, {@link TimerRepository}, {@link SignalRepository}, and PostgreSQL execution metadata.
  */
 @Service
 public class OrchestrationService {
@@ -52,58 +70,97 @@ public class OrchestrationService {
     private final WorkflowDefinitionRepository definitionRepository;
     private final EventStore eventStore;
     private final TaskQueue taskQueue;
+    private final TimerRepository timerRepository;
+    private final SignalRepository signalRepository;
     private final JdbcClient jdbcClient;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+
+    private final Counter executionsStartedCounter;
+    private final Counter executionsCompletedCounter;
+    private final Counter executionsFailedCounter;
+    private final Counter tasksReclaimedCounter;
+    private final Counter timersFiredCounter;
 
     public OrchestrationService(
             WorkflowDefinitionRepository definitionRepository,
             EventStore eventStore,
             TaskQueue taskQueue,
+            TimerRepository timerRepository,
+            SignalRepository signalRepository,
             JdbcClient jdbcClient,
             ObjectMapper objectMapper,
-            PlatformTransactionManager transactionManager
+            PlatformTransactionManager transactionManager,
+            ObjectProvider<MeterRegistry> meterRegistryProvider
     ) {
         this.definitionRepository = Objects.requireNonNull(definitionRepository);
         this.eventStore = Objects.requireNonNull(eventStore);
         this.taskQueue = Objects.requireNonNull(taskQueue);
+        this.timerRepository = Objects.requireNonNull(timerRepository);
+        this.signalRepository = Objects.requireNonNull(signalRepository);
         this.jdbcClient = Objects.requireNonNull(jdbcClient);
         this.objectMapper = Objects.requireNonNull(objectMapper);
         this.transactionTemplate = new TransactionTemplate(Objects.requireNonNull(transactionManager));
+
+        MeterRegistry meterRegistry = meterRegistryProvider.getIfAvailable(SimpleMeterRegistry::new);
+        this.executionsStartedCounter = meterRegistry.counter("durableflow.executions.started");
+        this.executionsCompletedCounter = meterRegistry.counter("durableflow.executions.completed");
+        this.executionsFailedCounter = meterRegistry.counter("durableflow.executions.failed");
+        this.tasksReclaimedCounter = meterRegistry.counter("durableflow.tasks.reclaimed");
+        this.timersFiredCounter = meterRegistry.counter("durableflow.timers.fired");
     }
 
     /**
      * Starts a new execution of the latest version of {@code definitionName}.
-     *
-     * @param definitionName workflow definition name
-     * @param input          initial JSON input
-     * @return created workflow execution
      */
     public WorkflowExecution startExecution(String definitionName, JsonNode input) {
+        return startExecution(definitionName, null, input, null, null);
+    }
+
+    /**
+     * Starts a new execution (root or child workflow).
+     */
+    public WorkflowExecution startExecution(
+            String definitionName,
+            Integer version,
+            JsonNode input,
+            UUID parentExecutionId,
+            String parentActivityId
+    ) {
         Objects.requireNonNull(definitionName, "definitionName must not be null");
         JsonNode normalizedInput = input != null ? input : NullNode.getInstance();
 
         return transactionTemplate.execute(status -> {
-            WorkflowDefinition definition = definitionRepository.findLatest(definitionName)
+            WorkflowDefinition definition = (version != null
+                    ? definitionRepository.findByNameAndVersion(definitionName, version)
+                    : definitionRepository.findLatest(definitionName))
                     .orElseThrow(() -> new NotFoundException("Workflow definition not found: " + definitionName));
 
             UUID executionId = UUID.randomUUID();
             jdbcClient.sql("""
-                            INSERT INTO executions (id, definition_name, definition_version, status, input)
-                            VALUES (:id, :defName, :defVersion, 'RUNNING', CAST(:input AS jsonb))
+                            INSERT INTO executions (
+                                id, definition_name, definition_version, status, input,
+                                parent_execution_id, parent_activity_id
+                            )
+                            VALUES (:id, :defName, :defVersion, 'RUNNING', CAST(:input AS jsonb),
+                                    :parentExecutionId, :parentActivityId)
                             """)
                     .param("id", executionId)
                     .param("defName", definition.name())
                     .param("defVersion", definition.version())
                     .param("input", toJson(normalizedInput))
+                    .param("parentExecutionId", parentExecutionId)
+                    .param("parentActivityId", parentActivityId)
                     .update();
+
+            executionsStartedCounter.increment();
 
             WorkflowStarted started = new WorkflowStarted(normalizedInput);
             List<Command> commands = Decider.decide(definition, List.of(started));
 
             List<HistoryEvent> eventsToAppend = new ArrayList<>();
             eventsToAppend.add(started);
-            applyCommands(executionId, commands, eventsToAppend);
+            applyCommands(executionId, parentExecutionId, parentActivityId, commands, eventsToAppend);
 
             eventStore.append(executionId, 0L, eventsToAppend);
             log.info("Started execution {} for workflow {} v{}", executionId, definition.name(), definition.version());
@@ -115,11 +172,6 @@ public class OrchestrationService {
 
     /**
      * Records that a worker has started executing a claimed task.
-     *
-     * @param executionId execution id
-     * @param activityId  activity id
-     * @param attempt     attempt number
-     * @param workerId    worker identifier
      */
     public void onActivityStarted(UUID executionId, String activityId, int attempt, String workerId) {
         retryOnConflict(() -> transactionTemplate.executeWithoutResult(status -> {
@@ -132,9 +184,6 @@ public class OrchestrationService {
     /**
      * Marks a task completed, appends {@link ActivityCompleted}, runs the decider,
      * and persists any resulting commands.
-     *
-     * @param taskId task id
-     * @param result JSON result produced by the worker
      */
     public void onActivityCompleted(UUID taskId, JsonNode result) {
         QueuedTask task = taskQueue.findById(taskId)
@@ -142,37 +191,99 @@ public class OrchestrationService {
         taskQueue.complete(taskId);
 
         JsonNode normalizedResult = result != null ? result : NullNode.getInstance();
-        advanceExecution(task.executionId(), new ActivityCompleted(task.activityId(), task.attempt(), normalizedResult));
+        advanceExecution(task.executionId(), List.of(
+                new ActivityCompleted(task.activityId(), task.attempt(), normalizedResult)));
     }
 
     /**
-     * Marks a task failed, appends {@link ActivityFailed}, runs the decider
-     * (re-scheduling immediately if retryable and attempts remain, or failing the workflow),
-     * and persists any resulting commands.
-     *
-     * @param taskId    task id
-     * @param error     error message
-     * @param retryable whether the error is retryable
+     * Marks a task failed, appends {@link ActivityFailed}, runs the decider,
+     * and persists any resulting commands (including retry with backoff or workflow failure).
      */
     public void onActivityFailed(UUID taskId, String error, boolean retryable) {
         QueuedTask task = taskQueue.findById(taskId)
                 .orElseThrow(() -> new NotFoundException("Task not found: " + taskId));
         taskQueue.fail(taskId);
 
-        advanceExecution(task.executionId(), new ActivityFailed(task.activityId(), task.attempt(), error, retryable));
+        advanceExecution(task.executionId(), List.of(
+                new ActivityFailed(task.activityId(), task.attempt(), error, retryable)));
     }
 
     /**
-     * Retrieves a workflow execution by id.
-     *
-     * @param executionId execution id
-     * @return execution if found
+     * Reclaims an expired {@code RUNNING} task lease, records {@link ActivityTimedOut} and
+     * {@link ActivityReclaimed}, and schedules a retry or fails the workflow.
      */
+    public void onTaskLeaseExpired(QueuedTask task) {
+        tasksReclaimedCounter.increment();
+        String owner = task.leaseOwner() != null ? task.leaseOwner() : task.workerId();
+        advanceExecution(task.executionId(), List.of(
+                new ActivityTimedOut(task.activityId(), task.attempt(), "Task lease expired"),
+                new ActivityReclaimed(task.activityId(), task.attempt(), owner)
+        ));
+    }
+
+    /**
+     * Fires a due durable timer and advances the workflow execution.
+     */
+    public void onTimerFired(UUID executionId, String activityId, UUID timerId) {
+        timersFiredCounter.increment();
+        advanceExecution(executionId, List.of(new TimerFired(activityId, timerId)));
+    }
+
+    /**
+     * Delivers an external signal to a workflow execution and advances any waiting activity.
+     */
+    public void sendSignal(UUID executionId, String signalName, JsonNode payload) {
+        Objects.requireNonNull(executionId, "executionId must not be null");
+        if (signalName == null || signalName.isBlank()) {
+            throw new IllegalArgumentException("signalName must not be blank");
+        }
+        if (getExecution(executionId).isEmpty()) {
+            throw new NotFoundException("Execution not found: " + executionId);
+        }
+        JsonNode normalizedPayload = payload != null ? payload : NullNode.getInstance();
+        signalRepository.record(executionId, signalName, normalizedPayload);
+        advanceExecution(executionId, List.of(new SignalReceived(signalName, normalizedPayload)));
+    }
+
+    /**
+     * Gracefully cancels a running workflow execution, cleaning up pending tasks and timers.
+     */
+    public WorkflowExecution cancelExecution(UUID executionId, String reason) {
+        String effectiveReason = (reason == null || reason.isBlank()) ? "Cancelled by request" : reason;
+        retryOnConflict(() -> transactionTemplate.executeWithoutResult(txStatus -> {
+            WorkflowExecution execution = getExecution(executionId)
+                    .orElseThrow(() -> new NotFoundException("Execution not found: " + executionId));
+            if (execution.status() != ExecutionStatus.RUNNING) {
+                return;
+            }
+
+            taskQueue.cancelByExecutionId(executionId);
+            List<DurableTimer> cancelledTimers = timerRepository.cancelByExecutionId(executionId);
+
+            List<StoredEvent> stored = eventStore.load(executionId);
+            long lastSeq = stored.isEmpty() ? 0L : stored.getLast().sequenceNumber();
+
+            List<HistoryEvent> cancelEvents = new ArrayList<>();
+            for (DurableTimer timer : cancelledTimers) {
+                cancelEvents.add(new TimerCancelled(timer.activityId(), timer.timerId()));
+            }
+            cancelEvents.add(new WorkflowCancelled(effectiveReason));
+
+            eventStore.append(executionId, lastSeq, cancelEvents);
+            updateExecutionStatus(executionId, ExecutionStatus.CANCELLED, null);
+            notifyParentFailureIfChild(
+                    execution.parentExecutionId(), execution.parentActivityId(), executionId, effectiveReason);
+        }));
+
+        return getExecution(executionId)
+                .orElseThrow(() -> new NotFoundException("Execution not found: " + executionId));
+    }
+
     public Optional<WorkflowExecution> getExecution(UUID executionId) {
         return jdbcClient.sql("""
                         SELECT id, definition_name, definition_version, status,
                                input::text AS input_json, result::text AS result_json,
-                               created_at, updated_at
+                               created_at, updated_at, parent_execution_id, parent_activity_id
                         FROM executions
                         WHERE id = :id
                         """)
@@ -181,12 +292,6 @@ public class OrchestrationService {
                 .optional();
     }
 
-    /**
-     * Retrieves the ordered event history for an execution.
-     *
-     * @param executionId execution id
-     * @return ordered list of stored events
-     */
     public List<StoredEvent> getHistory(UUID executionId) {
         if (getExecution(executionId).isEmpty()) {
             throw new NotFoundException("Execution not found: " + executionId);
@@ -194,15 +299,6 @@ public class OrchestrationService {
         return eventStore.load(executionId);
     }
 
-    /**
-     * Lists workflow executions with optional status and definition name filters.
-     *
-     * @param status         optional status filter
-     * @param definitionName optional definition name filter
-     * @param page           0-based page index
-     * @param pageSize       page size (1..100)
-     * @return matching executions ordered by creation time descending
-     */
     public List<WorkflowExecution> listExecutions(ExecutionStatus status, String definitionName, int page, int pageSize) {
         int safePage = Math.max(0, page);
         int safeSize = Math.min(Math.max(1, pageSize), 100);
@@ -211,7 +307,7 @@ public class OrchestrationService {
         StringBuilder sql = new StringBuilder("""
                 SELECT id, definition_name, definition_version, status,
                        input::text AS input_json, result::text AS result_json,
-                       created_at, updated_at
+                       created_at, updated_at, parent_execution_id, parent_activity_id
                 FROM executions
                 WHERE 1=1
                 """);
@@ -238,12 +334,12 @@ public class OrchestrationService {
         return spec.query(this::mapExecution).list();
     }
 
-    private void advanceExecution(UUID executionId, HistoryEvent triggerEvent) {
+    private void advanceExecution(UUID executionId, List<HistoryEvent> triggerEvents) {
         retryOnConflict(() -> transactionTemplate.executeWithoutResult(txStatus -> {
             WorkflowExecution execution = getExecution(executionId)
                     .orElseThrow(() -> new NotFoundException("Execution not found: " + executionId));
             if (execution.status() != ExecutionStatus.RUNNING) {
-                log.debug("Ignoring event {} for terminal execution {}", triggerEvent.eventType(), executionId);
+                log.debug("Ignoring events for terminal execution {}", executionId);
                 return;
             }
 
@@ -255,23 +351,33 @@ public class OrchestrationService {
             List<StoredEvent> stored = eventStore.load(executionId);
             long lastSeq = stored.isEmpty() ? 0L : stored.getLast().sequenceNumber();
 
-            List<HistoryEvent> fullHistory = new ArrayList<>(stored.size() + 1);
+            List<HistoryEvent> fullHistory = new ArrayList<>(stored.size() + triggerEvents.size());
             for (StoredEvent se : stored) {
                 fullHistory.add(se.payload());
             }
-            fullHistory.add(triggerEvent);
+            fullHistory.addAll(triggerEvents);
 
             List<Command> commands = Decider.decide(definition, fullHistory);
 
-            List<HistoryEvent> newEvents = new ArrayList<>();
-            newEvents.add(triggerEvent);
-            applyCommands(executionId, commands, newEvents);
+            List<HistoryEvent> newEvents = new ArrayList<>(triggerEvents);
+            applyCommands(
+                    executionId,
+                    execution.parentExecutionId(),
+                    execution.parentActivityId(),
+                    commands,
+                    newEvents);
 
             eventStore.append(executionId, lastSeq, newEvents);
         }));
     }
 
-    private void applyCommands(UUID executionId, List<Command> commands, List<HistoryEvent> eventsOut) {
+    private void applyCommands(
+            UUID executionId,
+            UUID parentExecutionId,
+            String parentActivityId,
+            List<Command> commands,
+            List<HistoryEvent> eventsOut
+    ) {
         for (Command command : commands) {
             switch (command) {
                 case Command.ScheduleActivity schedule -> {
@@ -280,24 +386,79 @@ public class OrchestrationService {
                             schedule.activityType(),
                             schedule.attempt(),
                             schedule.input()));
+                    Instant availableAt = Instant.now().plusMillis(Math.max(0L, schedule.delayMs()));
                     taskQueue.enqueue(
                             executionId,
                             schedule.activityId(),
                             schedule.activityType(),
                             schedule.attempt(),
-                            schedule.input());
+                            schedule.input(),
+                            availableAt);
+                }
+                case Command.ScheduleTimer timerCmd -> {
+                    Instant fireAt = Instant.now().plusSeconds(Math.max(0, timerCmd.delaySeconds()));
+                    UUID timerId = timerRepository.schedule(executionId, timerCmd.activityId(), fireAt);
+                    eventsOut.add(new TimerScheduled(timerCmd.activityId(), timerId, fireAt));
+                }
+                case Command.WaitForSignal waitCmd -> {
+                    if (waitCmd.timeoutSeconds() != null && waitCmd.timeoutSeconds() > 0) {
+                        Instant fireAt = Instant.now().plusSeconds(waitCmd.timeoutSeconds());
+                        UUID timerId = timerRepository.schedule(executionId, waitCmd.activityId(), fireAt);
+                        eventsOut.add(new TimerScheduled(waitCmd.activityId(), timerId, fireAt));
+                    }
+                }
+                case Command.ConsumeSignal consumeCmd -> {
+                    signalRepository.markOldestConsumed(executionId, consumeCmd.signalName());
+                    List<DurableTimer> cancelled = timerRepository.cancelByActivity(executionId, consumeCmd.activityId());
+                    for (DurableTimer t : cancelled) {
+                        eventsOut.add(new TimerCancelled(t.activityId(), t.timerId()));
+                    }
+                    eventsOut.add(new SignalConsumed(
+                            consumeCmd.activityId(), consumeCmd.signalName(), consumeCmd.payload()));
+                }
+                case Command.StartChildWorkflow childCmd -> {
+                    WorkflowExecution childExec = startExecution(
+                            childCmd.definitionName(),
+                            childCmd.version(),
+                            childCmd.input(),
+                            executionId,
+                            childCmd.activityId());
+                    eventsOut.add(new ChildWorkflowStarted(
+                            childCmd.activityId(),
+                            childExec.id(),
+                            childExec.definitionName(),
+                            childExec.definitionVersion()));
                 }
                 case Command.SkipActivity skip ->
                         eventsOut.add(new ActivitySkipped(skip.activityId()));
                 case Command.CompleteWorkflow complete -> {
                     eventsOut.add(new WorkflowCompleted(complete.result()));
                     updateExecutionStatus(executionId, ExecutionStatus.COMPLETED, complete.result());
+                    executionsCompletedCounter.increment();
+                    if (parentExecutionId != null && parentActivityId != null) {
+                        advanceExecution(parentExecutionId, List.of(
+                                new ChildWorkflowCompleted(parentActivityId, executionId, complete.result())));
+                    }
                 }
                 case Command.FailWorkflow fail -> {
                     eventsOut.add(new WorkflowFailed(fail.reason()));
                     updateExecutionStatus(executionId, ExecutionStatus.FAILED, null);
+                    executionsFailedCounter.increment();
+                    notifyParentFailureIfChild(parentExecutionId, parentActivityId, executionId, fail.reason());
                 }
             }
+        }
+    }
+
+    private void notifyParentFailureIfChild(
+            UUID parentExecutionId,
+            String parentActivityId,
+            UUID childExecutionId,
+            String reason
+    ) {
+        if (parentExecutionId != null && parentActivityId != null) {
+            advanceExecution(parentExecutionId, List.of(
+                    new ChildWorkflowFailed(parentActivityId, childExecutionId, reason)));
         }
     }
 
@@ -339,6 +500,8 @@ public class OrchestrationService {
         JsonNode result = fromJson(rs.getString("result_json"));
         Timestamp createdTs = rs.getTimestamp("created_at");
         Timestamp updatedTs = rs.getTimestamp("updated_at");
+        UUID parentExecutionId = rs.getObject("parent_execution_id", UUID.class);
+        String parentActivityId = rs.getString("parent_activity_id");
         return new WorkflowExecution(
                 id,
                 defName,
@@ -347,7 +510,9 @@ public class OrchestrationService {
                 input,
                 result,
                 createdTs != null ? createdTs.toInstant() : null,
-                updatedTs != null ? updatedTs.toInstant() : null
+                updatedTs != null ? updatedTs.toInstant() : null,
+                parentExecutionId,
+                parentActivityId
         );
     }
 

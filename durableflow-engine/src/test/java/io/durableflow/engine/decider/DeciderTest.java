@@ -134,9 +134,9 @@ class DeciderTest {
                 new ActivityFailed("pay", 1, "transient network error", true)
         ));
 
-        // Attempt 1 failed retryably -> schedule attempt 2
+        // Attempt 1 failed retryably -> schedule attempt 2 with initialIntervalMs (1000ms) backoff
         assertThat(Decider.decide(def, history))
-                .containsExactly(new Command.ScheduleActivity("pay", "charge-payment", 2, input));
+                .containsExactly(new Command.ScheduleActivity("pay", "charge-payment", 2, input, 1_000L));
 
         history.add(new ActivityScheduled("pay", "charge-payment", 2, input));
         history.add(new ActivityStarted("pay", 2, "w1"));

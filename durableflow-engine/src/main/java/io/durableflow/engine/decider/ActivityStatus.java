@@ -7,6 +7,9 @@ public enum ActivityStatus {
     NOT_SCHEDULED,
     SCHEDULED,
     RUNNING,
+    WAITING_TIMER,
+    WAITING_SIGNAL,
+    WAITING_CHILD,
     COMPLETED,
     FAILED,
     SKIPPED

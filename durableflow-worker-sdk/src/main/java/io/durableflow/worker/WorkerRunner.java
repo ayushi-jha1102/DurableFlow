@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import io.durableflow.proto.worker.v1.CompleteTaskRequest;
 import io.durableflow.proto.worker.v1.FailTaskRequest;
+import io.durableflow.proto.worker.v1.HeartbeatRequest;
 import io.durableflow.proto.worker.v1.PollRequest;
 import io.durableflow.proto.worker.v1.Task;
 import io.durableflow.proto.worker.v1.WorkerServiceGrpc;
@@ -24,6 +25,8 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -39,18 +42,21 @@ public final class WorkerRunner implements AutoCloseable {
     private final String namespace;
     private final ActivityRegistry registry;
     private final int concurrency;
+    private final long heartbeatIntervalMs;
     private final ManagedChannel channel;
     private final WorkerServiceGrpc.WorkerServiceBlockingStub stub;
     private final ObjectMapper objectMapper;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final List<Thread> pollerThreads = new ArrayList<>();
     private ExecutorService executor;
+    private ScheduledExecutorService heartbeatExecutor;
 
     private WorkerRunner(Builder builder) {
         this.workerId = builder.workerId;
         this.namespace = builder.namespace;
         this.registry = Objects.requireNonNull(builder.registry, "registry must not be null");
         this.concurrency = builder.concurrency;
+        this.heartbeatIntervalMs = builder.heartbeatIntervalMs;
         this.objectMapper = builder.objectMapper != null ? builder.objectMapper : createDefaultMapper();
         this.channel = ManagedChannelBuilder.forAddress(builder.host, builder.port)
                 .usePlaintext()
@@ -76,6 +82,11 @@ public final class WorkerRunner implements AutoCloseable {
         }
 
         this.executor = Executors.newVirtualThreadPerTaskExecutor();
+        this.heartbeatExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "durableflow-heartbeat-" + workerId);
+            t.setDaemon(true);
+            return t;
+        });
         for (int i = 0; i < concurrency; i++) {
             int idx = i;
             Thread t = Thread.ofVirtual()
@@ -125,6 +136,16 @@ public final class WorkerRunner implements AutoCloseable {
             return;
         }
 
+        ScheduledFuture<?> heartbeatFuture = null;
+        if (heartbeatExecutor != null && heartbeatIntervalMs > 0) {
+            heartbeatFuture = heartbeatExecutor.scheduleAtFixedRate(
+                    () -> sendHeartbeat(taskId),
+                    heartbeatIntervalMs,
+                    heartbeatIntervalMs,
+                    TimeUnit.MILLISECONDS
+            );
+        }
+
         try {
             JsonNode inputNode = parseInput(task.getInput());
             ActivityContext ctx = new ActivityContext(
@@ -146,6 +167,21 @@ public final class WorkerRunner implements AutoCloseable {
         } catch (Exception e) {
             log.warn("Retryable failure for task {} ({}): {}", taskId, activityType, e.getMessage());
             reportFailure(taskId, e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(), true);
+        } finally {
+            if (heartbeatFuture != null) {
+                heartbeatFuture.cancel(false);
+            }
+        }
+    }
+
+    private void sendHeartbeat(String taskId) {
+        if (!running.get()) {
+            return;
+        }
+        try {
+            stub.heartbeat(HeartbeatRequest.newBuilder().setTaskId(taskId).build());
+        } catch (Exception e) {
+            log.debug("Heartbeat failed for task {}: {}", taskId, e.getMessage());
         }
     }
 
@@ -206,6 +242,9 @@ public final class WorkerRunner implements AutoCloseable {
         if (executor != null) {
             executor.shutdown();
         }
+        if (heartbeatExecutor != null) {
+            heartbeatExecutor.shutdownNow();
+        }
         try {
             if (!channel.awaitTermination(3, TimeUnit.SECONDS)) {
                 channel.shutdownNow();
@@ -250,6 +289,7 @@ public final class WorkerRunner implements AutoCloseable {
         private String workerId = "worker-" + UUID.randomUUID().toString().substring(0, 8);
         private String namespace = "default";
         private int concurrency = 4;
+        private long heartbeatIntervalMs = 10_000L;
         private ActivityRegistry registry;
         private ObjectMapper objectMapper;
 
@@ -278,6 +318,14 @@ public final class WorkerRunner implements AutoCloseable {
                 throw new IllegalArgumentException("concurrency must be >= 1");
             }
             this.concurrency = concurrency;
+            return this;
+        }
+
+        public Builder heartbeatIntervalMs(long heartbeatIntervalMs) {
+            if (heartbeatIntervalMs < 0) {
+                throw new IllegalArgumentException("heartbeatIntervalMs must be >= 0");
+            }
+            this.heartbeatIntervalMs = heartbeatIntervalMs;
             return this;
         }
 

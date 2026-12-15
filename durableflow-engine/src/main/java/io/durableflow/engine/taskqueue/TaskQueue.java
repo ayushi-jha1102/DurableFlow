@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -19,10 +20,12 @@ import java.util.UUID;
 
 /**
  * PostgreSQL-backed task queue using {@code SELECT ... FOR UPDATE SKIP LOCKED}
- * to guarantee at-most-once claiming across concurrent workers.
+ * with lease ownership, heartbeats, and delayed availability for retry backoff.
  */
 @Repository
 public class TaskQueue {
+
+    public static final Duration DEFAULT_LEASE_DURATION = Duration.ofSeconds(30);
 
     private final JdbcClient jdbcClient;
     private final ObjectMapper objectMapper;
@@ -33,22 +36,31 @@ public class TaskQueue {
     }
 
     /**
-     * Enqueues a new {@code PENDING} task for worker execution.
-     *
-     * @param executionId  workflow execution id
-     * @param activityId   activity id
-     * @param activityType activity type
-     * @param attempt      1-based attempt number
-     * @param input        JSON input payload
-     * @return generated task id
+     * Enqueues a new {@code PENDING} task available immediately.
      */
     @Transactional
     public UUID enqueue(UUID executionId, String activityId, String activityType, int attempt, JsonNode input) {
+        return enqueue(executionId, activityId, activityType, attempt, input, Instant.now());
+    }
+
+    /**
+     * Enqueues a new {@code PENDING} task that becomes pollable at {@code availableAt}.
+     */
+    @Transactional
+    public UUID enqueue(
+            UUID executionId,
+            String activityId,
+            String activityType,
+            int attempt,
+            JsonNode input,
+            Instant availableAt
+    ) {
         UUID taskId = UUID.randomUUID();
         String inputJson = serializeInput(input);
+        Instant effectiveAvailableAt = availableAt != null ? availableAt : Instant.now();
         jdbcClient.sql("""
-                        INSERT INTO tasks (id, execution_id, activity_id, activity_type, attempt, status, input)
-                        VALUES (:id, :executionId, :activityId, :activityType, :attempt, 'PENDING', CAST(:input AS jsonb))
+                        INSERT INTO tasks (id, execution_id, activity_id, activity_type, attempt, status, input, available_at)
+                        VALUES (:id, :executionId, :activityId, :activityType, :attempt, 'PENDING', CAST(:input AS jsonb), :availableAt)
                         """)
                 .param("id", taskId)
                 .param("executionId", executionId)
@@ -56,33 +68,45 @@ public class TaskQueue {
                 .param("activityType", activityType)
                 .param("attempt", attempt)
                 .param("input", inputJson)
+                .param("availableAt", Timestamp.from(effectiveAvailableAt))
                 .update();
         return taskId;
     }
 
     /**
-     * Atomically claims one {@code PENDING} task matching {@code activityTypes} and marks it {@code RUNNING}.
-     *
-     * @param activityTypes non-empty list of activity types the worker can execute
-     * @param workerId      worker identifier
-     * @return claimed task, or empty if none is available
+     * Atomically claims one ready {@code PENDING} task matching {@code activityTypes}
+     * and grants a lease to {@code workerId}.
      */
     @Transactional
     public Optional<QueuedTask> poll(List<String> activityTypes, String workerId) {
+        return poll(activityTypes, workerId, DEFAULT_LEASE_DURATION);
+    }
+
+    /**
+     * Atomically claims one ready {@code PENDING} task matching {@code activityTypes}
+     * with a custom lease duration.
+     */
+    @Transactional
+    public Optional<QueuedTask> poll(List<String> activityTypes, String workerId, Duration leaseDuration) {
         Objects.requireNonNull(workerId, "workerId must not be null");
         if (activityTypes == null || activityTypes.isEmpty()) {
             return Optional.empty();
         }
 
+        Instant now = Instant.now();
         Optional<QueuedTask> candidate = jdbcClient.sql("""
                         SELECT id, execution_id, activity_id, activity_type, attempt, status,
-                               input::text AS input_json, scheduled_at, started_at, worker_id
+                               input::text AS input_json, scheduled_at, started_at, worker_id,
+                               lease_owner, lease_expires_at, heartbeat_at
                         FROM tasks
-                        WHERE status = 'PENDING' AND activity_type IN (:activityTypes)
-                        ORDER BY scheduled_at ASC
+                        WHERE status = 'PENDING'
+                          AND available_at <= :now
+                          AND activity_type IN (:activityTypes)
+                        ORDER BY available_at ASC, scheduled_at ASC
                         FOR UPDATE SKIP LOCKED
                         LIMIT 1
                         """)
+                .param("now", Timestamp.from(now))
                 .param("activityTypes", activityTypes)
                 .query(this::mapRow)
                 .optional();
@@ -92,14 +116,20 @@ public class TaskQueue {
         }
 
         QueuedTask task = candidate.get();
-        Instant now = Instant.now();
+        Instant leaseExpiresAt = now.plus(leaseDuration != null ? leaseDuration : DEFAULT_LEASE_DURATION);
         jdbcClient.sql("""
                         UPDATE tasks
-                        SET status = 'RUNNING', started_at = :startedAt, worker_id = :workerId
+                        SET status = 'RUNNING',
+                            started_at = :now,
+                            worker_id = :workerId,
+                            lease_owner = :workerId,
+                            heartbeat_at = :now,
+                            lease_expires_at = :leaseExpiresAt
                         WHERE id = :taskId
                         """)
-                .param("startedAt", Timestamp.from(now))
+                .param("now", Timestamp.from(now))
                 .param("workerId", workerId)
+                .param("leaseExpiresAt", Timestamp.from(leaseExpiresAt))
                 .param("taskId", task.id())
                 .update();
 
@@ -113,15 +143,81 @@ public class TaskQueue {
                 task.input(),
                 task.scheduledAt(),
                 now,
-                workerId
+                workerId,
+                workerId,
+                leaseExpiresAt,
+                now
         ));
     }
 
     /**
-     * Marks a task as {@code COMPLETED}.
+     * Extends the lease of a {@code RUNNING} task on heartbeat.
      *
-     * @param taskId task id
+     * @return {@code true} if the task is still {@code RUNNING} and its lease was extended
      */
+    @Transactional
+    public boolean heartbeat(UUID taskId, Duration leaseDuration) {
+        Instant now = Instant.now();
+        Instant expiresAt = now.plus(leaseDuration != null ? leaseDuration : DEFAULT_LEASE_DURATION);
+        int updated = jdbcClient.sql("""
+                        UPDATE tasks
+                        SET heartbeat_at = :now,
+                            lease_expires_at = :expiresAt
+                        WHERE id = :taskId AND status = 'RUNNING'
+                        """)
+                .param("now", Timestamp.from(now))
+                .param("expiresAt", Timestamp.from(expiresAt))
+                .param("taskId", taskId)
+                .update();
+        return updated > 0;
+    }
+
+    /**
+     * Claims up to {@code limit} expired {@code RUNNING} tasks and marks them {@code FAILED}
+     * so they can be reclaimed and retried or failed by the orchestrator.
+     */
+    @Transactional
+    public List<QueuedTask> claimExpiredTasks(int limit) {
+        Timestamp now = Timestamp.from(Instant.now());
+        List<QueuedTask> expired = jdbcClient.sql("""
+                        SELECT id, execution_id, activity_id, activity_type, attempt, status,
+                               input::text AS input_json, scheduled_at, started_at, worker_id,
+                               lease_owner, lease_expires_at, heartbeat_at
+                        FROM tasks
+                        WHERE status = 'RUNNING'
+                          AND lease_expires_at IS NOT NULL
+                          AND lease_expires_at < :now
+                        ORDER BY lease_expires_at ASC
+                        FOR UPDATE SKIP LOCKED
+                        LIMIT :limit
+                        """)
+                .param("now", now)
+                .param("limit", limit)
+                .query(this::mapRow)
+                .list();
+
+        for (QueuedTask task : expired) {
+            jdbcClient.sql("UPDATE tasks SET status = 'FAILED' WHERE id = :taskId")
+                    .param("taskId", task.id())
+                    .update();
+        }
+        return expired;
+    }
+
+    /**
+     * Marks all {@code PENDING} or {@code RUNNING} tasks for an execution as {@code FAILED} on cancellation.
+     */
+    @Transactional
+    public void cancelByExecutionId(UUID executionId) {
+        jdbcClient.sql("""
+                        UPDATE tasks
+                        SET status = 'FAILED'
+                        WHERE execution_id = :executionId AND status IN ('PENDING', 'RUNNING')
+                        """)
+                .param("executionId", executionId)
+                .update();
+    }
+
     @Transactional
     public void complete(UUID taskId) {
         jdbcClient.sql("UPDATE tasks SET status = 'COMPLETED' WHERE id = :taskId")
@@ -129,11 +225,6 @@ public class TaskQueue {
                 .update();
     }
 
-    /**
-     * Marks a task as {@code FAILED}.
-     *
-     * @param taskId task id
-     */
     @Transactional
     public void fail(UUID taskId) {
         jdbcClient.sql("UPDATE tasks SET status = 'FAILED' WHERE id = :taskId")
@@ -141,17 +232,12 @@ public class TaskQueue {
                 .update();
     }
 
-    /**
-     * Finds a task by its id.
-     *
-     * @param taskId task id
-     * @return task if found
-     */
     @Transactional(readOnly = true)
     public Optional<QueuedTask> findById(UUID taskId) {
         return jdbcClient.sql("""
                         SELECT id, execution_id, activity_id, activity_type, attempt, status,
-                               input::text AS input_json, scheduled_at, started_at, worker_id
+                               input::text AS input_json, scheduled_at, started_at, worker_id,
+                               lease_owner, lease_expires_at, heartbeat_at
                         FROM tasks
                         WHERE id = :taskId
                         """)
@@ -171,6 +257,9 @@ public class TaskQueue {
         Timestamp scheduledTs = rs.getTimestamp("scheduled_at");
         Timestamp startedTs = rs.getTimestamp("started_at");
         String workerId = rs.getString("worker_id");
+        String leaseOwner = rs.getString("lease_owner");
+        Timestamp leaseExpiresTs = rs.getTimestamp("lease_expires_at");
+        Timestamp heartbeatTs = rs.getTimestamp("heartbeat_at");
         return new QueuedTask(
                 id,
                 executionId,
@@ -181,7 +270,10 @@ public class TaskQueue {
                 input,
                 scheduledTs != null ? scheduledTs.toInstant() : null,
                 startedTs != null ? startedTs.toInstant() : null,
-                workerId
+                workerId,
+                leaseOwner,
+                leaseExpiresTs != null ? leaseExpiresTs.toInstant() : null,
+                heartbeatTs != null ? heartbeatTs.toInstant() : null
         );
     }
 

@@ -6,5 +6,6 @@ package io.durableflow.engine.decider;
 public enum ExecutionStatus {
     RUNNING,
     COMPLETED,
-    FAILED
+    FAILED,
+    CANCELLED
 }

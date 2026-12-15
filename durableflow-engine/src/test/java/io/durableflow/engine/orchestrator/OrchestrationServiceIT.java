@@ -71,7 +71,8 @@ class OrchestrationServiceIT extends PostgresTestBase {
 
         definitionRepository.register(
                 WorkflowDefinition.builder(name)
-                        .activity("step", type, a -> a.retryPolicy(RetryPolicy.builder().maxAttempts(2).build()))
+                        .activity("step", type, a -> a.retryPolicy(
+                                RetryPolicy.builder().maxAttempts(2).initialIntervalMs(0).build()))
                         .build(),
                 Set.of(type));
 

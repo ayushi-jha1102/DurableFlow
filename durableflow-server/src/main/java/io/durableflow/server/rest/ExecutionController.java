@@ -1,5 +1,6 @@
 package io.durableflow.server.rest;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.durableflow.engine.decider.ExecutionStatus;
 import io.durableflow.engine.orchestrator.NotFoundException;
 import io.durableflow.engine.orchestrator.OrchestrationService;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -65,5 +67,24 @@ public class ExecutionController {
             @RequestParam(defaultValue = "20") int size
     ) {
         return orchestrationService.listExecutions(status, definition, page, size);
+    }
+
+    @PostMapping("/{executionId}/signals/{signalName}")
+    public ResponseEntity<Void> sendSignal(
+            @PathVariable UUID executionId,
+            @PathVariable String signalName,
+            @RequestBody(required = false) JsonNode payload
+    ) {
+        orchestrationService.sendSignal(executionId, signalName, payload);
+        return ResponseEntity.accepted().build();
+    }
+
+    @PostMapping("/{executionId}/cancel")
+    public WorkflowExecution cancel(
+            @PathVariable UUID executionId,
+            @RequestBody(required = false) Map<String, String> body
+    ) {
+        String reason = body != null ? body.get("reason") : null;
+        return orchestrationService.cancelExecution(executionId, reason);
     }
 }

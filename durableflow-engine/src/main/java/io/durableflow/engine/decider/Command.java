@@ -7,14 +7,56 @@ import com.fasterxml.jackson.databind.JsonNode;
  */
 public sealed interface Command permits
         Command.ScheduleActivity,
+        Command.ScheduleTimer,
+        Command.WaitForSignal,
+        Command.ConsumeSignal,
+        Command.StartChildWorkflow,
         Command.SkipActivity,
         Command.CompleteWorkflow,
         Command.FailWorkflow {
 
     /**
-     * Schedule an activity attempt for worker execution.
+     * Schedule an activity attempt for worker execution, optionally delayed by retry backoff.
      */
-    record ScheduleActivity(String activityId, String activityType, int attempt, JsonNode input) implements Command {
+    record ScheduleActivity(
+            String activityId,
+            String activityType,
+            int attempt,
+            JsonNode input,
+            long delayMs
+    ) implements Command {
+        public ScheduleActivity(String activityId, String activityType, int attempt, JsonNode input) {
+            this(activityId, activityType, attempt, input, 0L);
+        }
+    }
+
+    /**
+     * Schedule a durable timer for {@code delaySeconds}.
+     */
+    record ScheduleTimer(String activityId, int delaySeconds) implements Command {
+    }
+
+    /**
+     * Pause activity execution until {@code signalName} arrives (with optional timeout in seconds).
+     */
+    record WaitForSignal(String activityId, String signalName, Integer timeoutSeconds) implements Command {
+    }
+
+    /**
+     * Consume a buffered signal to complete a signal-wait activity.
+     */
+    record ConsumeSignal(String activityId, String signalName, JsonNode payload) implements Command {
+    }
+
+    /**
+     * Spawn a child workflow execution.
+     */
+    record StartChildWorkflow(
+            String activityId,
+            String definitionName,
+            Integer version,
+            JsonNode input
+    ) implements Command {
     }
 
     /**

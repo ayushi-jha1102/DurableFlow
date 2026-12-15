@@ -1,6 +1,6 @@
 # DurableFlow
 
-[![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![CI](https://github.com/ayushi-jha1102/DurableFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/ayushi-jha1102/DurableFlow/actions/workflows/ci.yml)
 
 DurableFlow is a distributed, event-sourced workflow orchestration engine written in Java 21. Workflows are modeled as directed acyclic graphs (DAGs) of activities whose execution state is reconstructed deterministically by replaying an append-only event history stored in PostgreSQL, while external workers poll for tasks over gRPC and execute activities reliably.
 

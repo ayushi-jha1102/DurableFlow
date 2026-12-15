@@ -3,7 +3,6 @@ package io.durableflow.aieval.generate;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.durableflow.ai.generate.GenerationResult;
-import io.durableflow.ai.generate.GenerationStatus;
 import io.durableflow.ai.generate.WorkflowGenerationService;
 import io.durableflow.ai.llm.LlmClient;
 import io.durableflow.ai.llm.LlmRequest;

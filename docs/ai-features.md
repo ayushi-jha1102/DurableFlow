@@ -15,9 +15,9 @@ Both features are optional: if no API key is configured, the REST endpoints retu
 
 ```mermaid
 flowchart TD
-    U[Operator / Admin] -->|POST /api/v1/ai/workflows/generate| API[AiController]
-    API --> RL[Rate Limiter & Auth Check]
-    RL --> P[Build generate-workflow.v1 Prompt<br/>with untrusted-input delimiters + activity catalog]
+    U["Operator / Admin"] -->|"POST /api/v1/ai/workflows/generate"| API["AiController"]
+    API --> RL["Rate Limiter & Auth Check"]
+    RL --> P["Build generate-workflow.v1 Prompt (untrusted-input delimiters + activity catalog)"]
     P --> LLM[LlmClient: Anthropic / OpenAI / Fake]
     LLM --> EXT[Extract JSON Proposal]
     EXT --> SCH[JSON Schema + DefinitionValidator]
@@ -36,7 +36,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    V[Viewer / Operator / Admin] -->|POST /api/v1/ai/executions/id/analyze| API[AiController]
+    V["Viewer / Operator / Admin"] -->|"POST /api/v1/ai/executions/id/analyze"| API["AiController"]
     API --> C[Check Cache: executionId + lastSeq + promptVersion]
     C -->|Hit & not forceRefresh| RET[Return Cached Analysis]
     C -->|Miss| COMP[Compact Definition, History Events & Last Error]

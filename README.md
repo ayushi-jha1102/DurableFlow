@@ -16,12 +16,12 @@ Starts PostgreSQL 16, DurableFlow server (with offline `fake` AI mode when `DURA
 
 ```mermaid
 flowchart LR
-    UI["React / TypeScript Dashboard (:3000)"] -->|REST + JWT + SSE| API["DurableFlow Server (:8080 / :8081)"]
-    API -->|EventStore / TaskQueue / Timers / pg_notify| PG[("PostgreSQL 16")]
-    API -->|Optional LLM calls| AI["durableflow-ai (Anthropic / OpenAI / Fake)"]
-    API -->|OTLP Spans| OTEL["OpenTelemetry Collector"]
-    W["Workers (durableflow-worker-sdk)"] <-->|gRPC + API Key + W3C traceparent (:9090)| API
-    W -->|Idempotent Side Effects| EXT["Downstream Services / EffectLedger"]
+    UI["React / TypeScript Dashboard (:3000)"] -->|"REST + JWT + SSE"| API["DurableFlow Server (:8080 / :8081)"]
+    API -->|"EventStore / TaskQueue / Timers / pg_notify"| PG[("PostgreSQL 16")]
+    API -->|"Optional LLM calls"| AI["durableflow-ai (Anthropic / OpenAI / Fake)"]
+    API -->|"OTLP Spans"| OTEL["OpenTelemetry Collector"]
+    W["Workers (durableflow-worker-sdk)"] <-->|"gRPC + API Key + W3C traceparent (:9090)"| API
+    W -->|"Idempotent Side Effects"| EXT["Downstream Services / EffectLedger"]
 ```
 
 ## Architecture Overview

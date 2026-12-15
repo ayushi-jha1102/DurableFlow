@@ -1,0 +1,33 @@
+{
+  "name": "order-fulfilment",
+  "version": 1,
+  "activities": [
+    {
+      "id": "reserve-stock",
+      "type": "reserve-stock",
+      "dependsOn": []
+    },
+    {
+      "id": "charge-payment",
+      "type": "charge-payment",
+      "dependsOn": ["reserve-stock"],
+      "retryPolicy": {
+        "maxAttempts": 3,
+        "initialIntervalMs": 500,
+        "backoffCoefficient": 2.0,
+        "maxIntervalMs": 5000,
+        "jitter": 0.1
+      }
+    },
+    {
+      "id": "ship-order",
+      "type": "ship-order",
+      "dependsOn": ["charge-payment"]
+    },
+    {
+      "id": "notify-customer",
+      "type": "notify-customer",
+      "dependsOn": ["ship-order"]
+    }
+  ]
+}

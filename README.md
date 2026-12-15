@@ -1,5 +1,7 @@
 # DurableFlow
 
+[![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+
 DurableFlow is a distributed, event-sourced workflow orchestration engine written in Java 21. Workflows are modeled as directed acyclic graphs (DAGs) of activities whose execution state is reconstructed deterministically by replaying an append-only event history stored in PostgreSQL, while external workers poll for tasks over gRPC and execute activities reliably.
 
 ## Architecture Overview
@@ -11,7 +13,8 @@ DurableFlow is a distributed, event-sourced workflow orchestration engine writte
 | `durableflow-engine` | `io.durableflow.engine` | Flyway PostgreSQL schema (`V1__initial_schema.sql`), optimistic-concurrency `EventStore`, pure deterministic `Decider`, `SELECT ... FOR UPDATE SKIP LOCKED` `TaskQueue`, and `OrchestrationService`. |
 | `durableflow-server` | `io.durableflow.server` | Spring Boot 3.3 application exposing the REST API (port `8080`) and embedded gRPC `WorkerService` (port `9090`). |
 | `durableflow-worker-sdk` | `io.durableflow.worker` | Java worker library with `@Activity` / functional `ActivityRegistry`, `ActivityContext` (including `idempotencyKey`), and `WorkerRunner` with graceful shutdown. |
-| `durableflow-demo` | `io.durableflow.demo` | Order-fulfilment demo (`reserve-stock` -> `charge-payment` -> `ship-order` -> `notify-customer`), idempotent `FakePaymentService`, worker main class, and Testcontainers E2E test. |
+| `durableflow-demo` | `io.durableflow.demo` | Order-fulfilment and approval-fulfilment demos, idempotent `FakePaymentService`, worker main class, and Testcontainers E2E tests. |
+| `durableflow-chaos` | `io.durableflow.chaos` | Seeded chaos testing CLI, `EffectLedger`, fault injectors, 6-invariant verifier, and markdown/JSON report generator. |
 
 ## Running Locally
 
@@ -102,5 +105,6 @@ curl http://localhost:8080/api/v1/executions/<executionId>/history
 | Phase | Scope | Status |
 | --- | --- | --- |
 | **Phase 1: Core Engine** | DAG model & validator, event-sourced history in PostgreSQL, optimistic concurrency `EventStore`, deterministic `Decider`, `SKIP LOCKED` `TaskQueue`, REST + gRPC server, Worker SDK, order-fulfilment demo, and Testcontainers E2E suite. | Complete |
-| **Phase 2: Reliability & Time** | Worker leases, heartbeats (`WorkerService.Heartbeat`), fencing tokens, exponential retry backoff scheduling, durable timers, external signals, and dead-letter handling. | Planned |
-| **Phase 3: Multi-Tenancy & Scale** | Namespaces, authentication/authorization, partitioned task queues, observability metrics/tracing, and horizontal worker autoscaling. | Planned |
+| **Phase 2: Reliability & Time** | Worker leases, heartbeats (`WorkerService.Heartbeat`), exponential retry backoff scheduling, durable timers, external signals, child workflows, graceful cancellation, and Prometheus/Actuator metrics. | Complete |
+| **Phase 3: Multi-Tenancy & Ops** | Namespace isolation across executions/tasks/timers/signals, dead-letter queue (DLQ) & replay, deterministic replay verification, and embedded Operator Console (`/console`). | Complete |
+| **Phase 4: Chaos at Volume & CI** | `durableflow-chaos` CLI, `EffectLedger`, reversible fault injectors, 6-invariant verification, chaos report generator, GitHub Actions CI + Checkstyle + smoke workflow. See [docs/chaos-testing.md](docs/chaos-testing.md) and [docs/chaos-report.md](docs/chaos-report.md). | Complete |

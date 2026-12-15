@@ -28,3 +28,6 @@ desktop.ini
 
 # Logs
 *.log
+
+# Chaos generated per-run files (keep summary.json and .gitkeep)
+results/chaos/run-*.json
